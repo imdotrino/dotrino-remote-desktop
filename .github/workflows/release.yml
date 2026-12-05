@@ -1,111 +1,70 @@
-# Publica @dotrino/remote-desktop-agent (la carpeta agent/) DESDE CI, no desde el portátil de nadie.
+# EL PUENTE A NPM. No compila nada: reenvía a npmjs lo que ya publicó dotrino-forge.
 #
-# Sin token: npm cambia un credencial efímero por la identidad OIDC de esta ejecución
-# (publicación de confianza) y firma la procedencia él solo. La confianza se declara en
-# npm, por paquete, con:
-#   npm trust github @dotrino/remote-desktop-agent --file release.yml --repo imdotrino/dotrino-remote-desktop
-# **El nombre de este archivo tiene que coincidir exacto.**
+# Lo oficial sale de la forja (dotrino-forge/ci/release.sh): pruebas, npm pack, firma con la llave
+# de AWS KMS y el espejo dotrino-deps. npm es una copia (dueño, 2026-12-05). Este workflow existe
+# solo porque npm no acepta publicar sin token desde fuera de GitHub Actions o GitLab, y desde
+# enero de 2027 un token ya no publica solo.
 #
-# Se dispara con un tag `agent-vX.Y.Z` (este repo también tiene la PWA, que se despliega
-# por deploy.yml con cada push a main). Y un SBOM por release (CUMPLIMIENTO.md §2).
-name: Release agent
+# Qué hace, con el mismo tag que llegó a la forja (qué paquete publica cada tag lo dice
+# dotrino.release del repo, leído con `dotrino-update release-config`, igual que la forja):
+#   1. espera a que la versión esté en el espejo
+#   2. la comprueba con @dotrino/update (verify-npm): medida de la release y firma de la forja
+#   3. publica en npm ESE archivo, con la publicación de confianza (OIDC, sin token)
+# Si GitHub deja de estar, se para la copia de npm; lo oficial sigue.
+#
+# El nombre del archivo tiene que ser release.yml: es el que npmjs tiene declarado como de
+# confianza para cada paquete. Copia canónica en dotrino-forge/github/release.yml: no se edita
+# en cada repo, se vuelve a copiar (dotrino-forge/bin/install-bridge.sh).
+name: Release
 
 on:
   push:
-    tags: ['agent-v*']
+    tags: ['*']        # qué tags publican lo dice dotrino.release del repo (release-config)
 
 permissions:
-  contents: write      # crear la release y subirle el SBOM
-  id-token: write      # OIDC: la publicación de confianza y la atestación
-  attestations: write
+  contents: read
+  id-token: write      # OIDC: la publicación de confianza de npm
 
 jobs:
-  release:
+  npm-bridge:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: agent
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
-          # La publicación de confianza pide npm ≥11.5.1; Node 22 trae npm 10, por eso se sube.
           node-version: 22
-          cache: npm
-          cache-dependency-path: agent/package-lock.json
           registry-url: https://registry.npmjs.org
-
+      # La publicación de confianza pide npm ≥ 11.5.1; Node 22 trae npm 10.
       - run: npm i -g npm@latest
-      - run: npm ci
 
-      # El tag tiene que decir la misma versión que el package.json: si no, se publicaría
-      # una versión con los artefactos colgados de otra release.
-      - name: El tag coincide con la versión
-        run: test "agent-v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
-
-      # LAS PRUEBAS ANTES DE PUBLICAR. Una versión que no pasa su suite no llega a npm.
-      - run: npm test
-      # Y LOS TIPOS (strict), antes de publicar.
-      - run: npm run type-check
-      # El registro de compatibilidad (dotrino-roadmap, CONVENCIONES §14): nada instalado en
-      # una versión marcada rota ni por debajo de lo que exige la ficha. Con @latest, que trae
-      # la lista de rotas más nueva. Va antes de publicar: aquí sí frena.
-      - run: npx --yes @dotrino/roadmap@latest check
-
-      - name: SBOM (CycloneDX)
+      - name: Esperar a la forja y comprobar
+        id: verify
         run: |
-          npx --yes @cyclonedx/cyclonedx-npm@latest \
-            --omit dev --output-format JSON \
-            --output-file "sbom-remote-desktop-agent-$(node -p "require('./package.json').version").cdx.json"
-
-      - name: Atestiguar el SBOM
-        uses: actions/attest-build-provenance@v1
-        with:
-          subject-path: 'agent/sbom-*.cdx.json'
-
-      # LO QUE SE PUBLICA ES LO QUE SE MIDIÓ (CONVENCIONES §15). El agente instalado se
-      # actualiza solo, y antes comprueba que el tarball que le da npm cuadra con el hash que
-      # esta release adjunta (`npm-integrity.json`): por eso se empaqueta UNA vez, se mide ese
-      # archivo y se publica ESE archivo, byte a byte.
-      - name: Empaquetar
-        run: npm pack
-      - name: Medir lo que se va a publicar
-        run: npx --yes @dotrino/update@latest integrity ./*.tgz > npm-integrity.json
-      # LA FIRMA DEL PAQUETE, QUE NO DEPENDE DEL SITIO (CONVENCIONES §15.2): con ella se comprueba
-      # el .tgz aunque el paquete y su medida salgan del mismo espejo.
-      - name: Atestiguar el paquete
-        id: attest-tgz
-        uses: actions/attest-build-provenance@v1
-        with:
-          subject-path: 'agent/*.tgz'
-      - name: La firma junto a cada .tgz
-        run: for f in *.tgz; do cp "${{ steps.attest-tgz.outputs.bundle-path }}" "$f.sigstore.json"; done
+          TAG="$GITHUB_REF_NAME"
+          # @dotrino/update trae los comandos: el repo dotrino-update usa el suyo.
+          if [ "${GITHUB_REPOSITORY#*/}" = dotrino-update ]; then CLI="node bin/cli.js"; else CLI="npx --yes @dotrino/update@latest"; fi
+          # Qué paquete publica este tag: la misma respuesta que usa la forja.
+          set +e; CFG=$($CLI release-config "$TAG"); rc=$?; set -e
+          if [ $rc = 3 ]; then echo "$TAG is not a release tag: nothing to publish"; echo "skip=1" >> "$GITHUB_OUTPUT"; exit 0; fi
+          [ $rc = 0 ] || exit 1
+          PKG=$(node -p "JSON.parse(process.argv[1]).name" "$CFG")
+          VERSION=$(node -p "JSON.parse(process.argv[1]).version" "$CFG")
+          for i in $(seq 1 80); do
+            set +e; FILE=$($CLI verify-npm "$PKG" "$VERSION" --repo "$GITHUB_REPOSITORY" --tag "$TAG"); code=$?; set -e
+            [ $code = 0 ] && break
+            [ $code = 3 ] || exit 1          # no cuadra: no se publica
+            echo "not in the mirror yet ($i/80)"; sleep 30
+          done
+          [ -n "${FILE:-}" ] || { echo "the forge did not publish $PKG@$VERSION in 40 min"; exit 1; }
+          echo "pkg=$PKG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
 
       - name: Publicar en npm ESE archivo
-        run: npm publish ./*.tgz --access public
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            agent/sbom-*.cdx.json
-            agent/npm-integrity.json
-            agent/*.tgz.sigstore.json
-          generate_release_notes: true
-          make_latest: true
-
-      # EL ESPEJO PROPIO (CONVENCIONES §15.2): el paquete, sus dependencias, la medida y la firma al
-      # directorio estático de S3, para que el directorio de fuentes pueda mandar ahí si npm o
-      # GitHub fallan. Credenciales por OIDC (rol dotrino-deps-publisher): ningún token guardado.
-      - name: Instalar el paquete para saber sus dependencias
-        run: mkdir mirror-deps && cd mirror-deps && npm init -y >/dev/null && npm install ../*.tgz --ignore-scripts --no-audit --no-fund
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: arn:aws:iam::147464502454:role/dotrino-deps-publisher
-          aws-region: us-east-1
-      - name: Subir al espejo
+        if: steps.verify.outputs.skip != '1'
         run: |
-          npx --yes @dotrino/update@latest mirror --repo "${{ github.repository }}" --tag "${{ github.ref_name }}" \
-            --lock mirror-deps/package-lock.json --release npm-integrity.json \
-            $(for f in *.tgz.sigstore.json; do echo --release "$f"; done) \
-            --upload s3://dotrino-deps ./*.tgz
+          if npm view "${{ steps.verify.outputs.pkg }}@${{ steps.verify.outputs.version }}" version >/dev/null 2>&1; then
+            echo "npm already has it"; exit 0
+          fi
+          npm publish "./${{ steps.verify.outputs.file }}" --access public

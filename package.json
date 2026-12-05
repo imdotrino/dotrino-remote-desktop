@@ -32,7 +32,12 @@
       "ios",
       "android"
     ],
-    "site": "remote-desktop"
+    "site": "remote-desktop",
+    "release": {
+      "tags": {
+        "agent-v": "agent"
+      }
+    }
   },
   "license": "MIT"
 }
