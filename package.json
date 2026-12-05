@@ -31,7 +31,8 @@
       "pwa",
       "ios",
       "android"
-    ]
+    ],
+    "site": "remote-desktop"
   },
   "license": "MIT"
 }
