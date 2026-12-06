@@ -86,7 +86,8 @@ object Remote {
             c.connect()
             c.identifyAs(p.publickey) { p.signData(it) }
         } catch (e: Exception) { c.close(); link = "offline"; linkChanged(); throw e }
-        c.enableTurn(p.publickey) { p.signData(it) }
+        // The profile's TURN (its vault's `transport` drawer): the proxy gives none any more.
+        c.enableTurn(p) { what, e -> android.util.Log.w("remote-desktop", "turn: $what", e) }
         conn = c; link = "online"; linkChanged()
         // The topbar's network stats see this connection.
         DotrinoNetwork.register(c.statsSource)
