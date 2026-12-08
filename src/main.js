@@ -277,7 +277,7 @@ function machinesScreen (link) {
     try {
       const { WebSocketProxyClient } = await import('@dotrino/proxy-client')
       members = await listAgentsByLabel(link.id)
-      probe = new WebSocketProxyClient({ url: link.proxy || 'wss://proxy.dotrino.com', enableWebRTC: false, autoReconnect: true })
+      probe = new WebSocketProxyClient({ url: link.proxy || 'wss://proxy.dotrino.com', autoReconnect: true, acceptDirectFrom: () => false })
       await probe.connect()
     } catch { status.textContent = t('machines_err'); return }
     /** @type {Map<string, HTMLElement>} */
