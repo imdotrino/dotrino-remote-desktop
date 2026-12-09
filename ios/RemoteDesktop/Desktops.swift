@@ -88,7 +88,8 @@ final class Desktops: ObservableObject {
                 _ = try await c.connect()
                 try await c.identifyAs(p.publickey) { try p.signData($0) }
             } catch { c.close(); link = "offline"; throw error }
-            await c.enableTurn(p.publickey) { try p.signData($0) }
+            // The TURN and the mailbox are the profile's (its vault's `transport` drawer), as in Terminal.
+            c.enableTurn(profile: p) { what, e in print("remote-desktop: turn: \(what) \(e.map { "\($0)" } ?? "")") }
             link = "online"
             DotrinoNetwork.register(c)
             Task { @MainActor in
