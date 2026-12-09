@@ -49,13 +49,13 @@ extension Win {
     }
 }
 
-private func wins(_ v: JSON?) -> [Win]? {
+private func parseWins(_ v: JSON?) -> [Win]? {
     guard let a = v?.array else { return nil }
     let out = a.compactMap(Win.init(json:))
     return out.count == a.count ? out : nil
 }
 
-private func nodes(_ v: JSON?) -> [Node]? {
+private func parseNodes(_ v: JSON?) -> [Node]? {
     guard let a = v?.array else { return nil }
     let out = a.compactMap(Node.init(json:))
     return out.count == a.count ? out : nil
@@ -64,7 +64,7 @@ private func nodes(_ v: JSON?) -> [Node]? {
 extension Scene {
     /// `{ type:'scene', seq, screen, wins, nodes }`.
     init?(json o: JSON) {
-        guard let seq = integer(o["seq"]), let screen = Size(json: o["screen"]), let w = wins(o["wins"]), let n = nodes(o["nodes"]) else { return nil }
+        guard let seq = integer(o["seq"]), let screen = Size(json: o["screen"]), let w = parseWins(o["wins"]), let n = parseNodes(o["nodes"]) else { return nil }
         self.init(seq: seq, screen: screen, wins: w, nodes: n)
     }
 }
@@ -72,13 +72,13 @@ extension Scene {
 extension Patch {
     /// `{ type:'patch', seq, base, screen?, wins?, order?, put, del }`.
     init?(json o: JSON) {
-        guard let seq = integer(o["seq"]), let base = integer(o["base"]), let put = nodes(o["put"]),
+        guard let seq = integer(o["seq"]), let base = integer(o["base"]), let put = parseNodes(o["put"]),
               let delA = o["del"]?.array else { return nil }
         let del = delA.compactMap { integer($0) }
         guard del.count == delA.count else { return nil }
         var p = Patch(seq: seq, base: base, put: put, del: del)
         if o["screen"] != nil { guard let s = Size(json: o["screen"]) else { return nil }; p.screen = s }
-        if o["wins"] != nil { guard let w = wins(o["wins"]) else { return nil }; p.wins = w }
+        if o["wins"] != nil { guard let w = parseWins(o["wins"]) else { return nil }; p.wins = w }
         if let ord = o["order"]?.array {
             let ids = ord.compactMap { integer($0) }
             guard ids.count == ord.count else { return nil }
