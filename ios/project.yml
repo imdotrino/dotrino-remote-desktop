@@ -1,0 +1,98 @@
+# Escritorio remoto para iOS: la versión NATIVA de remote-desktop.dotrino.com (CONVENCIONES §16).
+# La PWA va delante; MARKETING_VERSION es la versión de la PWA con la que esta está a la par (§16.3).
+#
+# XcodeGen → `xcodegen generate` crea RemoteDesktop.xcodeproj en la Mac (el .xcodeproj no se commitea).
+#
+#   cd ios && xcodegen generate
+#   xcodebuild -project RemoteDesktop.xcodeproj -scheme RemoteDesktop -destination 'platform=iOS Simulator,name=iPhone 17' test
+#
+# Firma: equipo DOTRINO S.A.S. (P7G853375S), automática, con los grupos compartidos del
+# ecosistema (dotrino-native/docs/DISENO.md §2.1): el perfil es el mismo de las demás apps.
+name: RemoteDesktop
+options:
+  bundleIdPrefix: com.dotrino
+  deploymentTarget:
+    iOS: "16.4"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: P7G853375S
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: 0.11.1
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  # La librería nativa del ecosistema (perfil, transporte, el cliente del agente y la barra
+  # compartida): el submódulo ../native, como en Terminal.
+  DotrinoNative:
+    path: ../native
+targets:
+  RemoteDesktop:
+    type: application
+    platform: iOS
+    sources: [RemoteDesktop]
+    dependencies:
+      - package: DotrinoNative
+        product: DotrinoNative
+      - package: DotrinoNative
+        product: DotrinoNativeUI
+      - package: DotrinoNative
+        product: DotrinoNativeWebRTC
+    info:
+      path: RemoteDesktop/Info.plist
+      properties:
+        CFBundleDisplayName: Escritorio
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: es
+        CFBundleLocalizations: [es, en]
+        ITSAppUsesNonExemptEncryption: false
+        # La hoja de perfil (dotrino-native) lee el QR de la bóveda al adoptar un perfil.
+        NSCameraUsageDescription: "Para escanear el código de emparejamiento de tu bóveda."
+        # A mouse or trackpad on an iPad arrives as a pointer (press/release, scroll = wheel, right click).
+        UIApplicationSupportsIndirectInputEvents: true
+        UILaunchScreen:
+          UIColorName: ""
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    entitlements:
+      path: RemoteDesktop/RemoteDesktop.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)com.dotrino.shared"]
+        com.apple.security.application-groups: [group.com.dotrino]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dotrino.remotedesktop
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+  RemoteDesktopTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [RemoteDesktopTests]
+    dependencies:
+      - target: RemoteDesktop
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/RemoteDesktop.app/RemoteDesktop"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+  # The app driven by taps: the store policy (CONVENCIONES §16.6).
+  RemoteDesktopUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [RemoteDesktopUITests]
+    dependencies:
+      - target: RemoteDesktop
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: RemoteDesktop
+
+schemes:
+  RemoteDesktop:
+    build:
+      targets:
+        RemoteDesktop: all
+    test:
+      targets: [RemoteDesktopTests, RemoteDesktopUITests]
