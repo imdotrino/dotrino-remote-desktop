@@ -37,7 +37,7 @@ android {
         applicationId = "com.dotrino.remotedesktop"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
+        versionCode = 2
         versionName = "0.11.0"
     }
 
