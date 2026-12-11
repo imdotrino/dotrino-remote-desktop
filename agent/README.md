@@ -9,6 +9,12 @@ Solo entran los aparatos que tu acta reconoce, y todo va cifrado de punta a punt
 
 **Cómo se usa:** [wiki.dotrino.com/herramientas/escritorio-remoto](https://wiki.dotrino.com/herramientas/escritorio-remoto/).
 
+Los paquetes `@dotrino/*` no están en npmjs: salen del registro de Dotrino. Díselo a npm una vez por máquina:
+
+```bash
+npm config set @dotrino:registry https://dotrino-deps.s3.amazonaws.com/npm/
+```
+
 ```sh
 npm install -g @dotrino/remote-desktop-agent
 dotrino-remote-desktop-agent          # enlaza con tu bóveda la primera vez y corre
