@@ -14,7 +14,7 @@
   "dependencies": {
     "@dotrino/identity": "0.143.1",
     "@dotrino/install": "0.3.5",
-    "@dotrino/proxy-client": "0.82.0",
+    "@dotrino/proxy-client": "0.82.2",
     "@dotrino/remote-agent": "0.44.0",
     "@dotrino/reputation": "0.12.6",
     "@dotrino/store": "0.14.3",
