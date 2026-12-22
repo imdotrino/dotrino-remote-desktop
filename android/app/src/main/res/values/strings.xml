@@ -23,6 +23,12 @@
     <string name="mode_pan">✋ Pan</string>
     <string name="mode_mouse">🖱 Mouse</string>
     <string name="keyboard">Keyboard</string>
+    <string name="keybar">Special keys</string>
+    <string name="taskbar_opts">How the bar looks</string>
+    <string name="tb_both">Icon and name</string>
+    <string name="tb_icon">Icon only</string>
+    <string name="tb_label">Name only</string>
+    <string name="theme_toggle">Switch between light and dark</string>
     <string name="disconnect">Disconnect</string>
     <string name="no_view">no view</string>
     <string name="err_unauthorized">Not authorized: %1$s</string>
@@ -32,7 +38,7 @@
     <string name="err_no_raise">That machine does not let windows be brought to the front from here: you see it, but another may cover it.</string>
     <string name="err_window_gone">That window is no longer open.</string>
     <string name="err_no_video">That machine cannot send the picture of this window (it lacks ffmpeg, or uses Wayland).</string>
-    <string name="err_old_agent">That machine runs an older version of the remote desktop: update it to see the picture of windows and bring them to the front.</string>
+    <string name="err_old_agent">That machine runs an older version of the remote desktop: update it to see the picture of windows, their icons, and bring them to the front.</string>
     <string name="err_video_decode">This phone could not show the picture of that window.</string>
     <string name="video_wait">The picture of this window only travels over a direct connection between your devices. Waiting for it to open…</string>
     <string name="video_loading">Loading picture…</string>

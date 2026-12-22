@@ -1,6 +1,11 @@
 package com.dotrino.remotedesktop
 
+import com.dotrino.remotedesktop.scene.KeyMods
+import com.dotrino.remotedesktop.scene.Keysyms
 import com.dotrino.remotedesktop.scene.Kind
+import com.dotrino.remotedesktop.scene.Shape
+import com.dotrino.remotedesktop.scene.keysymOf
+import com.dotrino.remotedesktop.scene.screenShapes
 import com.dotrino.remotedesktop.scene.Node
 import com.dotrino.remotedesktop.scene.Rect
 import com.dotrino.remotedesktop.scene.Scene
@@ -110,6 +115,31 @@ class DeskTest {
         assertArrayEquals(sps, a)
         assertArrayEquals(byteArrayOf(0, 0, 0, 1, 0x68, 0x22, 0x33), b)
         assertNull(H264.paramSets(aud + idr))
+    }
+
+    @Test fun theScreensAreDrawnAsOnTheMachine() {
+        val s = screenShapes(scene, 24)
+        assertEquals(Shape(0, 0, 85, 24), s.all)
+        assertEquals(listOf(2 to Shape(0, 0, 43, 24), 1 to Shape(43, 0, 43, 24)), s.monitors)
+        // With one monitor, «All» is the only rectangle.
+        val one = screenShapes(scene.copy(wins = scene.wins.drop(1)), 24)
+        assertEquals(emptyList<Pair<Int, Shape>>(), one.monitors)
+    }
+
+    @Test fun aLitModifierGoesWithTheNextKeyOnly() {
+        val m = KeyMods()
+        assertEquals(mapOf("type" to "text", "text" to "c"), m.text("c"))
+        m.toggle("ctrl")
+        assertEquals(mapOf("type" to "key", "keysym" to 'c'.code, "mods" to listOf("ctrl")), m.text("C"))
+        assertEquals(emptySet<String>(), m.lit)
+        m.toggle("shift"); m.toggle("alt"); m.toggle("alt")
+        assertEquals(mapOf("type" to "key", "keysym" to Keysyms.TAB, "mods" to listOf("shift")), m.key(Keysyms.TAB))
+        assertEquals(mapOf("type" to "key", "keysym" to Keysyms.TAB), m.key(Keysyms.TAB))
+        // A whole word goes as text, and the modifier stays for the next key.
+        m.toggle("ctrl")
+        assertEquals(mapOf("type" to "text", "text" to "hola"), m.text("hola"))
+        assertEquals(setOf("ctrl"), m.lit)
+        assertEquals(0x01000000 + 0x20AC, keysymOf(0x20AC))
     }
 
     @Test fun framesInOrder() {

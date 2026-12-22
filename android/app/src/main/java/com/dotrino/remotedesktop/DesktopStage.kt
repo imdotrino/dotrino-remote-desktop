@@ -21,8 +21,10 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
+import com.dotrino.remotedesktop.scene.KeyMods
 import com.dotrino.remotedesktop.scene.Kind
 import com.dotrino.remotedesktop.scene.Keysyms
+import com.dotrino.remotedesktop.scene.keysymOf
 import com.dotrino.remotedesktop.scene.Node
 import com.dotrino.remotedesktop.scene.Rect
 import com.dotrino.remotedesktop.scene.Scene
@@ -395,6 +397,24 @@ class DesktopStage(context: Context, private val noView: String, private val loa
         cursorPlaced = true
     }
 
+    /** The pointer, here and on the machine, to the middle of what is looked at (null = everything). */
+    fun mouseToCenter(r: Rect?) {
+        val s = scene ?: return
+        cursorX = (if (r != null) r.x + r.w / 2f else s.screen.w / 2f).coerceIn(0f, s.screen.w - 1f)
+        cursorY = (if (r != null) r.y + r.h / 2f else s.screen.h / 2f).coerceIn(0f, s.screen.h - 1f)
+        cursorPlaced = true
+        invalidate()
+        sendMove()
+    }
+
+    /** Mouse mode was just turned on: the pointer comes to the middle of what is on screen. */
+    fun recenterPointer() {
+        if (scene == null) return
+        centerCursor()
+        invalidate()
+        sendMove()
+    }
+
     /** The view follows the pointer: near an edge, it moves. */
     private fun keepVisible() {
         val k = scaleNow(); val m = px(60f)
@@ -614,10 +634,23 @@ class DesktopStage(context: Context, private val noView: String, private val loa
 
     // ---------- keyboard ----------
 
+    /** The key bar's modifiers: what is typed goes through them. */
+    val mods = KeyMods()
+
     fun showKeyboard() {
         requestFocus()
         (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(this, 0)
     }
+
+    fun hideKeyboard() {
+        (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(windowToken, 0)
+    }
+
+    /** A key of the bar that is not text. */
+    fun barKey(keysym: Int) { resetIme(); key(keysym) }
+
+    /** A key of the bar that is a character. */
+    fun barText(v: String) { resetIme(); onSend(mods.text(v)) }
 
     override fun onCheckIsTextEditor() = true
 
@@ -665,6 +698,15 @@ class DesktopStage(context: Context, private val noView: String, private val loa
         val e = ime?.editable ?: return
         val now = e.toString()
         val keep = sent.commonPrefixWith(now).length
+        // With a modifier lit, ONE new character is a combination: the machine gets a key, not
+        // that letter, so the mirror starts over.
+        val typed = now.substring(keep)
+        if (mods.lit.isNotEmpty() && typed != "\n" && typed.codePointCount(0, typed.length) == 1) {
+            onSend(mods.text(typed))
+            sent = now
+            resetIme()
+            return
+        }
         repeat(sent.codePointCount(keep, sent.length)) { key(Keysyms.BACKSPACE) }
         if (now.length > keep) {
             val add = now.substring(keep)
@@ -686,7 +728,15 @@ class DesktopStage(context: Context, private val noView: String, private val loa
         (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).updateSelection(this, 0, 0, -1, -1)
     }
 
-    private fun key(sym: Int) = onSend(mapOf("type" to "key", "keysym" to sym))
+    private fun key(sym: Int, also: List<String> = emptyList()) = onSend(mods.key(sym, also))
+
+    /** The modifiers held on a physical keyboard. Right Alt is AltGr: it writes characters. */
+    private fun held(e: KeyEvent) = listOfNotNull(
+        "ctrl".takeIf { e.isCtrlPressed },
+        "alt".takeIf { e.metaState and KeyEvent.META_ALT_LEFT_ON != 0 },
+        "super".takeIf { e.isMetaPressed },
+        "shift".takeIf { e.isShiftPressed },
+    )
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val sym = when (keyCode) {
@@ -703,10 +753,16 @@ class DesktopStage(context: Context, private val noView: String, private val loa
             KeyEvent.KEYCODE_BACK -> return super.onKeyDown(keyCode, event)
             else -> null
         }
-        if (sym != null) { resetIme(); key(sym); return true }
+        if (sym != null) { resetIme(); key(sym, held(event)); return true }
+        // With Ctrl, Alt or Super held, the character goes as a key.
+        val held = held(event)
+        if (held.any { it != "shift" }) {
+            val base = event.getUnicodeChar(0)
+            if (base != 0 && !Character.isISOControl(base)) { resetIme(); key(keysymOf(Character.toLowerCase(base)), held); return true }
+        }
         // A real keyboard: what is text goes as text.
         val ch = event.unicodeChar
-        if (ch != 0 && !Character.isISOControl(ch)) { onSend(mapOf("type" to "text", "text" to String(Character.toChars(ch)))); return true }
+        if (ch != 0 && !Character.isISOControl(ch)) { onSend(mods.text(String(Character.toChars(ch)))); return true }
         return super.onKeyDown(keyCode, event)
     }
 

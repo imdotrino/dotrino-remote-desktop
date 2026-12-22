@@ -51,10 +51,22 @@ fun Context.card() = LinearLayout(this).apply {
 fun LinearLayout.add(v: View, top: Int = 0, width: Int = ViewGroup.LayoutParams.MATCH_PARENT) =
     addView(v, LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = context.px(top) })
 
-/** Per-device UI preferences (the PWA keeps them in localStorage): only the touch mode. */
+/** How a window shows in the taskbar. */
+enum class TaskbarStyle { BOTH, ICON, LABEL }
+
+/** Per-device UI preferences (the PWA keeps them in localStorage): touch mode and taskbar style. */
 object Prefs {
     private const val FILE = "remote-desktop"
     private const val TOUCH = "touch"
+    private const val TASKBAR = "taskbar"
+    fun taskbarStyle(c: Context): TaskbarStyle =
+        when (c.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(TASKBAR, null)) {
+            "icon" -> TaskbarStyle.ICON
+            "label" -> TaskbarStyle.LABEL
+            else -> TaskbarStyle.BOTH
+        }
+    fun taskbarStyle(c: Context, s: TaskbarStyle) =
+        c.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(TASKBAR, s.name.lowercase()).apply()
     fun touchMode(c: Context): DesktopStage.Mode =
         if (c.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(TOUCH, null) == "mouse") DesktopStage.Mode.MOUSE else DesktopStage.Mode.PAN
     fun touchMode(c: Context, m: DesktopStage.Mode) =

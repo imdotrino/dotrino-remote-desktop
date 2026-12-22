@@ -1,6 +1,10 @@
 package com.dotrino.remotedesktop
 
 import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -11,6 +15,14 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
+import com.dotrino.remotedesktop.scene.KEYBAR
+import com.dotrino.remotedesktop.scene.KEYBAR_SYM
+import com.dotrino.remotedesktop.scene.KEY_LABELS
+import com.dotrino.remotedesktop.scene.KEY_MODS
+import com.dotrino.remotedesktop.scene.Shape
+import com.dotrino.remotedesktop.scene.screenShapes
+import kotlinx.serialization.json.JsonArray
 import android.widget.SeekBar
 import android.widget.TextView
 import com.dotrino.remotedesktop.scene.Rect
@@ -117,16 +129,109 @@ class DesktopScreen(
 
     // ---------- the layout ----------
 
+    private val keybar: HorizontalScrollView = keyBar()
+
     val view: View = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         addView(bar())
         addView(unlockRow)
         addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { setMargins(px(8), px(4), px(8), 0) })
         addView(hscroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, px(36)).apply { setMargins(px(8), px(4), px(8), 0) })
-        addView(HorizontalScrollView(activity).apply {
-            isHorizontalScrollBarEnabled = false; contentDescription = s(R.string.taskbar)
-            addView(taskbar)
+        addView(LinearLayout(activity).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(chip("⋯", false) { }.apply {
+                tag = "taskbar-opts"; contentDescription = s(R.string.taskbar_opts)
+                setOnClickListener { styleMenu(this) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = px(8) })
+            addView(HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false; contentDescription = s(R.string.taskbar)
+                addView(taskbar)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         })
+        addView(keybar)
+    }
+
+    // ---------- the key bar ----------
+
+    private fun keyBar(): HorizontalScrollView {
+        val row = LinearLayout(activity).apply { setPadding(px(8), 0, px(8), px(6)); contentDescription = s(R.string.keybar) }
+        val modButtons = HashMap<String, TextView>()
+        for (k in KEYBAR) {
+            val b = chip(KEY_LABELS[k] ?: k, false) {
+                val sym = KEYBAR_SYM[k]
+                when {
+                    k in KEY_MODS -> stage.mods.toggle(k)
+                    sym != null -> stage.barKey(sym)
+                    else -> stage.barText(k)
+                }
+            }.apply { tag = "key-$k"; isFocusable = false; minWidth = px(40); gravity = Gravity.CENTER }
+            if (k in KEY_MODS) modButtons[k] = b
+            row.addView(b, gap())
+        }
+        stage.mods.onChange = { for ((k, b) in modButtons) paint(b, k in stage.mods.lit) }
+        return HorizontalScrollView(activity).apply {
+            tag = "keybar"; isHorizontalScrollBarEnabled = false; visibility = View.GONE
+            addView(row)
+        }
+    }
+
+    /** «Keyboard» opens the phone's keyboard with its bar, and closes both. */
+    private fun toggleKeyboard(button: TextView) {
+        val open = keybar.visibility != View.VISIBLE
+        keybar.visibility = if (open) View.VISIBLE else View.GONE
+        paint(button, open)
+        if (open) stage.showKeyboard() else { stage.hideKeyboard(); stage.mods.clear() }
+    }
+
+    // ---------- how the taskbar looks, and its icons ----------
+
+    private var style = Prefs.taskbarStyle(activity)
+
+    private fun styleMenu(anchor: View) {
+        PopupMenu(activity, anchor).apply {
+            val options = listOf(TaskbarStyle.BOTH to R.string.tb_both, TaskbarStyle.ICON to R.string.tb_icon, TaskbarStyle.LABEL to R.string.tb_label)
+            options.forEachIndexed { i, (st, label) -> menu.add(1, i, i, s(label)).isChecked = st == style }
+            menu.setGroupCheckable(1, true, true)
+            menu.getItem(options.indexOfFirst { it.first == style }).isChecked = true
+            setOnMenuItemClickListener {
+                style = options[it.itemId].first
+                Prefs.taskbarStyle(activity, style)
+                showWins()
+                true
+            }
+            show()
+        }
+    }
+
+    /** Asked once per window. A null value = it has no icon (or it has not arrived): its initial. */
+    private val icons = HashMap<Int, Bitmap?>()
+
+    private fun onIcon(p: JsonObject) {
+        val id = p.int("id") ?: return
+        (p["code"] as? JsonPrimitive)?.takeIf { it.isString }?.let {
+            Log.w("remote-desktop", "icon of window $id: ${it.content}: ${(p["message"] as? JsonPrimitive)?.content}")
+        }
+        val png = (p["png"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        icons[id] = png?.let {
+            try { Base64.decode(it, Base64.DEFAULT).let { b -> BitmapFactory.decodeByteArray(b, 0, b.size) } }
+            catch (e: IllegalArgumentException) { Log.w("remote-desktop", "icon of window $id: bad base64", e); null }
+        }
+        showWins()
+    }
+
+    /** The window's icon, or a circle with its initial. */
+    private fun iconOf(id: Int, name: String): Drawable {
+        val d = icons[id]?.let { BitmapDrawable(activity.resources, it) } ?: InitialDrawable(
+            name.trim().take(1).uppercase().ifEmpty { "?" }, col(R.color.rd_surface3), col(R.color.rd_text))
+        d.setBounds(0, 0, px(18), px(18))
+        return d
+    }
+
+    /** A drawn screen: tapping it looks at it. */
+    private fun screenShape(shape: Shape, on: Boolean) = View(activity).apply {
+        background = rounded(if (on) col(R.color.rd_accent) else col(R.color.rd_surface), px(2), px(1), col(R.color.rd_text_dim))
+        isClickable = true; isFocusable = true; isSelected = on
+        layoutParams = FrameLayout.LayoutParams(px(shape.w) + 2, px(shape.h) + 2).apply { leftMargin = px(shape.x); topMargin = px(shape.y) }
     }
 
     private fun bar(): View = LinearLayout(activity).apply {
@@ -136,13 +241,17 @@ class DesktopScreen(
             contentDescription = s(R.string.touch_mode)
             background = rounded(col(R.color.rd_surface), px(18), px(1), col(R.color.rd_line))
             for ((m, label) in listOf(DesktopStage.Mode.PAN to R.string.mode_pan, DesktopStage.Mode.MOUSE to R.string.mode_mouse)) {
-                val b = chip(s(label), false) { setMode(m) }.apply { tag = if (m == DesktopStage.Mode.PAN) "mode-pan" else "mode-mouse" }
+                val b = chip(s(label), false) {
+                    setMode(m)
+                    // Turning the mouse on brings it to the middle of what is seen, on both sides.
+                    if (m == DesktopStage.Mode.MOUSE) stage.recenterPointer()
+                }.apply { tag = if (m == DesktopStage.Mode.PAN) "mode-pan" else "mode-mouse" }
                 modeButtons[m] = b
                 addView(b)
             }
         }
         addView(seg)
-        addView(chip(s(R.string.keyboard), false) { stage.showKeyboard() }.apply { tag = "keyboard" }, gap())
+        addView(chip(s(R.string.keyboard), false) { }.apply { tag = "keyboard"; isFocusable = false; setOnClickListener { toggleKeyboard(this) } }, gap())
         addView(chip(s(R.string.disconnect), false) { close(); onLeave() }.apply { tag = "disconnect" }, gap())
     }
 
@@ -224,8 +333,10 @@ class DesktopScreen(
         watch = w
         follow()
         showWins()
-        // Choosing a window is wanting to work in it: it is raised, with the focus, on the machine.
+        // Changing window or screen takes the mouse to its middle.
         val sc = sync.scene
+        stage.mouseToCenter(rectOf(sc, targetId(sc, watch)))
+        // Choosing a window is wanting to work in it: it is raised, with the focus, on the machine.
         if (w is Watch.Window && monitors(sc).none { it.first == w.id }) send(mapOf("type" to "raise", "id" to w.id))
     }
 
@@ -236,17 +347,34 @@ class DesktopScreen(
         taskIds = taskOrder(taskIds, sc)
         val byId = sc.wins.associateBy { it.id }
         taskbar.removeAllViews()
-        fun add(label: String, w: Watch, fixed: Boolean) {
-            val focus = w is Watch.Window && w.id == activeId
-            val b = chip(if (focus) "● $label" else label, watch == w, fixed) { pick(w) }.apply { tag = "task"; contentDescription = label }
+        taskbar.addView(chip(s(R.string.active_short), watch == Watch.Active, true) { pick(Watch.Active) }.apply { tag = "task" }, gap())
+        val shapes = screenShapes(sc, SCREEN_DP)
+        taskbar.addView(screenShape(shapes.all, watch == Watch.All).apply {
+            tag = "task-screen"; contentDescription = s(R.string.all_short); setOnClickListener { pick(Watch.All) }
+        }, gap().apply { width = px(shapes.all.w) + 2; height = px(shapes.all.h) + 2 })
+        if (shapes.monitors.isNotEmpty()) {
+            val group = FrameLayout(activity)
+            shapes.monitors.forEachIndexed { i, (id, shape) ->
+                group.addView(screenShape(shape, watch == Watch.Window(id)).apply {
+                    tag = "task-screen"; contentDescription = s(R.string.screen_n, i + 1); setOnClickListener { pick(Watch.Window(id)) }
+                })
+            }
+            taskbar.addView(group, gap())
+        }
+        val monIds = monitors(sc).mapTo(HashSet()) { it.first }
+        for (id in taskIds) {
+            val w = byId[id] ?: continue
+            if (id in monIds) continue
+            val mark = if (id == activeId) "● " else ""
+            val text = if (style == TaskbarStyle.ICON) mark.trim() else mark + w.name
+            val b = chip(text, watch == Watch.Window(id)) { pick(Watch.Window(id)) }.apply { tag = "task"; contentDescription = w.name }
+            if (style != TaskbarStyle.LABEL) {
+                b.setCompoundDrawablesRelative(iconOf(id, w.name), null, null, null)
+                b.compoundDrawablePadding = if (text.isEmpty()) 0 else px(6)
+                if (demo == null && !icons.containsKey(id)) { icons[id] = null; send(mapOf("type" to "icon", "id" to id)) }
+            }
             taskbar.addView(b, gap())
         }
-        add(s(R.string.active_short), Watch.Active, true)
-        add(s(R.string.all_short), Watch.All, true)
-        val mons = monitors(sc)
-        mons.forEachIndexed { i, m -> add(if (mons.size > 1) s(R.string.screen_n, i + 1) else s(R.string.screen), Watch.Window(m.first), true) }
-        val monIds = mons.mapTo(HashSet()) { it.first }
-        for (id in taskIds) { val w = byId[id] ?: continue; if (id !in monIds) add(w.name, Watch.Window(id), false) }
     }
 
     private fun paint(update: SceneSync.Update) {
@@ -330,6 +458,7 @@ class DesktopScreen(
                 is Int -> put(k, v)
                 is Long -> put(k, v)
                 is Boolean -> put(k, v)
+                is List<*> -> put(k, JsonArray(v.map { JsonPrimitive(it as String) }))
                 else -> put(k, v.toString())
             }
         }
@@ -389,6 +518,7 @@ class DesktopScreen(
                 val sc = sceneOf(p) ?: return
                 sceneWatch?.cancel()
                 status(null)
+                icons.clear()
                 sync.dropEarly()
                 sync.onScene(sc)?.let { paint(it) }
             }
@@ -398,6 +528,7 @@ class DesktopScreen(
                 catch (_: SceneError) { askScene(); return }
                 watchGap()
             }
+            "icon" -> onIcon(p)
             "vframe" -> onFrame(p)
             "vwait" -> if (p.int("id") == videoId) { stage.freezeLive(); video.stop(); status(s(R.string.video_wait)) }
             "unlocked" -> {
@@ -525,5 +656,7 @@ class DesktopScreen(
         /** How long early patches wait for the one before them (it may be going round by the proxy). */
         const val GAP_WAIT_MS = 1500L
         const val WAKE_MS = 4000L
+        /** Height of the drawn screens in the taskbar. */
+        const val SCREEN_DP = 24
     }
 }

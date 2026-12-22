@@ -23,6 +23,12 @@
     <string name="mode_pan">✋ Mover</string>
     <string name="mode_mouse">🖱 Ratón</string>
     <string name="keyboard">Teclado</string>
+    <string name="keybar">Teclas especiales</string>
+    <string name="taskbar_opts">Cómo se ve la barra</string>
+    <string name="tb_both">Icono y nombre</string>
+    <string name="tb_icon">Solo icono</string>
+    <string name="tb_label">Solo nombre</string>
+    <string name="theme_toggle">Cambiar entre claro y oscuro</string>
     <string name="disconnect">Desconectar</string>
     <string name="no_view">sin vista</string>
     <string name="err_unauthorized">No autorizado: %1$s</string>
@@ -32,7 +38,7 @@
     <string name="err_no_raise">Esa máquina no deja traer ventanas al frente desde aquí: la ves, pero puede estar tapada por otra.</string>
     <string name="err_window_gone">Esa ventana ya no está abierta.</string>
     <string name="err_no_video">Esa máquina no puede enviar la imagen de esta ventana (le falta ffmpeg, o usa Wayland).</string>
-    <string name="err_old_agent">Esa máquina tiene una versión anterior del escritorio remoto: actualízala para ver la imagen de las ventanas y traerlas al frente.</string>
+    <string name="err_old_agent">Esa máquina tiene una versión anterior del escritorio remoto: actualízala para ver la imagen de las ventanas, sus iconos y traerlas al frente.</string>
     <string name="err_video_decode">Este teléfono no pudo mostrar la imagen de esa ventana.</string>
     <string name="video_wait">La imagen de esta ventana solo viaja por conexión directa entre tus aparatos. Esperando a que se abra…</string>
     <string name="video_loading">Cargando imagen…</string>

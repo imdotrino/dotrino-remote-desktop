@@ -37,8 +37,8 @@ android {
         applicationId = "com.dotrino.remotedesktop"
         minSdk = 31
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.11.0"
+        versionCode = 3
+        versionName = "0.18.1"
     }
 
     // La MISMA llave que la app de identidad (Play App Signing «misma llave que otra app»): su

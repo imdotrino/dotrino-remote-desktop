@@ -1,8 +1,10 @@
 package com.dotrino.remotedesktop
 
 import android.app.Activity
+import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -43,6 +45,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        night = isNight(resources.configuration)
+        reopen = savedInstanceState?.getString(MACHINE_PUB)?.let { Machine(it, savedInstanceState.getString(MACHINE_LABEL).orEmpty()) }
         window.setDecorFitsSystemWindows(false)
         setContentView(shell())
         Remote.onLink = { if (desktop == null) refreshStatus() }
@@ -54,6 +58,38 @@ class MainActivity : Activity() {
         super.onResume()
         window.decorView.requestApplyInsets()
         if (Remote.profile == null && !booted) boot()
+    }
+
+    // ---------- light or dark ----------
+
+    private var night = false
+    private var viewing: Machine? = null
+    /** The desktop that was on screen before the activity was rebuilt. */
+    private var reopen: Machine? = null
+
+    private fun isNight(c: Configuration) = c.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+    // The manifest keeps `uiMode` so that nothing else rebuilds the screen; the colours are read
+    // when the views are built, so a change of theme does rebuild it, on the same desktop.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (isNight(newConfig) != night) recreate()
+    }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        (viewing?.takeIf { desktop != null } ?: reopen)?.let { out.putString(MACHINE_PUB, it.pubkey); out.putString(MACHINE_LABEL, it.label) }
+    }
+
+    /** Follows the system until tapped; what is chosen is kept by the system. */
+    private fun themeButton() = label(if (night) "☀" else "☾", 18f, col(R.color.rd_text_dim), bold = true).apply {
+        setPadding(px(10), px(8), px(10), px(8))
+        tag = "theme-toggle"
+        contentDescription = getString(R.string.theme_toggle)
+        setOnClickListener {
+            getSystemService(UiModeManager::class.java)
+                .setApplicationNightMode(if (night) UiModeManager.MODE_NIGHT_NO else UiModeManager.MODE_NIGHT_YES)
+        }
     }
 
     private var wasStopped = false
@@ -91,6 +127,7 @@ class MainActivity : Activity() {
         addView(DotrinoTopbar(this@MainActivity, repo = "imdotrino/dotrino-remote-desktop",
             brand = DotrinoTopbar.Brand(getString(R.string.brand), R.drawable.rd_brand),
             profile = Remote.profile?.topbar(),
+            actions = listOf(themeButton()),
         ) { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DotrinoTopbar.HOME))) }.view)
         // The status FLOATS over the content: as a row it would push the desktop down each time.
         status = label("", 13f).apply {
@@ -122,6 +159,7 @@ class MainActivity : Activity() {
                 Remote.boot(this@MainActivity)
                 setContentView(shell())                              // the bar again, now with the profile
                 loadMachines()
+                reopen?.let { reopen = null; enter(it) }
             } catch (e: Remote.BootError) {
                 booted = false
                 when (e.code) {
@@ -214,6 +252,7 @@ class MainActivity : Activity() {
         poll?.cancel()
         val d = DesktopScreen(this, scope, m, status = { say(it) }, onLeave = { leaveDesktop(closeIt = false) })
         desktop = d
+        viewing = m
         c.removeAllViews()
         c.addView(d.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
@@ -223,5 +262,10 @@ class MainActivity : Activity() {
         desktop = null
         say(null)
         loadMachines()
+    }
+
+    private companion object {
+        const val MACHINE_PUB = "machine-pub"
+        const val MACHINE_LABEL = "machine-label"
     }
 }
