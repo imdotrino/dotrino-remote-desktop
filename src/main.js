@@ -283,7 +283,7 @@ function machinesScreen (link) {
     /** @type {Map<string, HTMLElement>} */
     const seen = new Map()
     const update = async () => {
-      const found = await probeAgents(probe, members.map((m) => m.sub))
+      const found = await probeAgents(probe, members.map((m) => m.sub), { kind: AGENT_KIND })
       for (const m of members) {
         if (found.get(m.sub)?.kind !== AGENT_KIND || seen.has(m.sub)) continue
         const deviceId = await keyLabel(m.sub)
@@ -997,7 +997,7 @@ function desktopScreen (link, sub, name = '') {
     try {
       if (!link) throw Object.assign(new Error('no link to the vault'), { code: 'not-linked' })
       gotScene = false
-      const client = rc = new RemoteAgentClient(link, { agentPubkey: sub })
+      const client = rc = new RemoteAgentClient(link, { agentPubkey: sub, kind: AGENT_KIND })
       client.on('message', (/** @type {AgentMessage | null} */ p) => {
         if (client !== rc || !p || typeof p !== 'object') return
         if (p.type === 'icon') {

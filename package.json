@@ -1,7 +1,7 @@
 {
   "name": "dotrino-remote-desktop",
   "private": true,
-  "version": "0.18.1",
+  "version": "0.18.2",
   "type": "module",
   "description": "Escritorio remoto del ecosistema Dotrino: usa el escritorio de tu computadora desde el navegador de otro aparato de tu cuenta. Se dibuja a partir de su árbol de accesibilidad: ligero y con el texto nítido.",
   "scripts": {
@@ -14,8 +14,8 @@
   "dependencies": {
     "@dotrino/identity": "0.146.4",
     "@dotrino/install": "0.3.5",
-    "@dotrino/proxy-client": "0.82.4",
-    "@dotrino/remote-agent": "0.69.0",
+    "@dotrino/proxy-client": "0.84.0",
+    "@dotrino/remote-agent": "0.71.0",
     "@dotrino/reputation": "0.12.6",
     "@dotrino/store": "0.15.2",
     "@dotrino/theme": "0.1.2",

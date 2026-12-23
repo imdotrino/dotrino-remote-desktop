@@ -20,7 +20,7 @@
 import { createRequire } from 'node:module'
 import { startAgent } from '../index.js'
 import { loadLink, dataDir, LABEL } from '../link.js'
-import { enrollInteractive } from '@dotrino/remote-agent/link'
+import { enrollInteractive, openLink } from '@dotrino/remote-agent/link'
 import { listInstances, lockInstance, instancesRoot } from '@dotrino/remote-agent/instances'
 import { deviceInfo, formatDeviceInfo } from '@dotrino/vault/device-info'
 import { updatePrefsCommand, updateStatusText } from '@dotrino/update/npm'
@@ -160,11 +160,16 @@ function agentRunning (dir) {
 // El supervisor de arriba sigue vivo con su hijo: aquí no se corre otro agente.
 if (cmd !== 'supervise') try {
   const dir = opt('--dir') || dataDir(opt('--name'))
+  // Con Dotrino Identity en esta computadora no hay nada que enlazar: entra con ella, y si es la
+  // primera vez espera a que el dueño lo deje.
+  const linked = cmd !== 'enroll' && !!await openLink(dir, {
+    app: LABEL, waitMs: Infinity, onWaiting: () => console.log(`Dotrino Identity te está preguntando si dejas entrar a ${LABEL}. También: dotrino-identity allow ${LABEL}`)
+  })
   // Sin terminal (el servicio) no hay a quién preguntar para enlazar: se para y se dice.
-  if (!process.stdin.isTTY && (cmd === 'enroll' || !loadLink(dir))) throw new Error(`este agente no está enlazado (${dir}). Enlázalo desde una terminal: dotrino-remote-desktop-agent --name <n>`)
+  if (!process.stdin.isTTY && !linked) throw new Error(`este agente no está enlazado (${dir}). Enlázalo desde una terminal: dotrino-remote-desktop-agent --name <n>`)
   // Antes de nada, también de enlazar: dos procesos con el mismo enlace son la misma llave.
   process.on('exit', lockInstance(dir))
-  if (cmd === 'enroll' || !loadLink(dir)) {
+  if (!linked) {
     if (cmd === 'enroll' && loadLink(dir)) console.log('Re-enlazando esta máquina (sobrescribe el enlace actual).\n')
     await enrollInteractive({ dir, label: LABEL })
     console.log('  Levantando el agente…\n')

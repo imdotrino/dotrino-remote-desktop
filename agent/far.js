@@ -152,7 +152,7 @@ export function makeFar ({ dir, loadLink, kind, discover = discoverAgents, conne
     let m
     try {
       m = await resolve(ref)
-      rc = await connect({ link: link(), dir, sub: m.sub, loadLink })
+      rc = await connect({ link: link(), dir, kind, sub: m.sub, loadLink })
     } catch (e) {
       report(`machine ${String(ref)}`, e)
       session.send(failOf(e))
