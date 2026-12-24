@@ -1,6 +1,6 @@
 {
   "name": "@dotrino/remote-desktop-agent",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "Dotrino Remote Desktop: usa el escritorio de esta máquina desde los otros aparatos de tu cuenta. Lo dibuja a partir de su árbol de accesibilidad (ligero y nítido), cifrado punto a punto.",
   "type": "module",
   "bin": {
@@ -32,8 +32,8 @@
   },
   "dependencies": {
     "@dotrino/identity": "0.147.0",
-    "@dotrino/proxy-client": "0.85.0",
-    "@dotrino/remote-agent": "0.72.0",
+    "@dotrino/proxy-client": "0.86.1",
+    "@dotrino/remote-agent": "0.72.1",
     "@dotrino/update": "0.19.0",
     "@dotrino/vault": "0.135.0"
   },
