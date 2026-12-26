@@ -9,9 +9,10 @@ export type DesktopLink = { paired: true, id: import('@dotrino/identity').Identi
 /** Un rectángulo del escritorio, en píxeles de la pantalla de la máquina. */
 export interface Rect { x: number, y: number, w: number, h: number }
 
-/** Lo que manda el agente (agent/index.js). */
+/** Lo que manda el agente (agent/index.js). `v`: qué agente es (compat.js); uno de antes no la manda.
+ * `feat`: lo que se puede en esa máquina además de lo de siempre ('window': las órdenes a las ventanas). */
 export type AgentMessage =
-  | ({ type: 'scene' } & Scene)
+  | ({ type: 'scene', v?: unknown, feat?: string[] } & Scene)
   | ({ type: 'patch' } & Patch)
   | { type: 'vframe', id: number, seq: number, key: boolean, rect: Rect, q?: 'direct' | 'relay', data: string }
   | { type: 'vwait', id: number, route: string }

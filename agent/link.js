@@ -20,4 +20,12 @@ export function dataDir (name) {
   return resolveInstance(LABEL, name).dir
 }
 
-export const loadLink = (dir = dataDir()) => raLoad(dir)
+/** @typedef {import('@dotrino/remote-agent/link').AgentLink} AgentLink */
+
+/**
+ * El enlace guardado en esa carpeta, o `null` si no hay. Lanza `link-unreadable` si existe y no se
+ * puede leer.
+ * @param {string} [dir]
+ * @returns {AgentLink | null}
+ */
+export const loadLink =(dir = dataDir()) => raLoad(dir)

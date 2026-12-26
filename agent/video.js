@@ -13,6 +13,8 @@
  */
 import { spawn as nodeSpawn } from 'node:child_process'
 
+/** @typedef {import('./raise.js').Rect} Rect */
+
 export const FPS = 15
 /** Un cuadro completo cada GOP cuadros CAMBIADOS (con la pantalla quieta no sale ninguno). */
 export const GOP = FPS * 2
@@ -29,8 +31,9 @@ const fail = (code, message) => Object.assign(new Error(message), { code })
 /**
  * El rectángulo que se puede codificar: H.264 con 4:2:0 quiere lados pares, y dentro de la
  * pantalla. `null` si queda demasiado pequeño para que valga la pena.
- * @param {{ x: number, y: number, w: number, h: number }} r
+ * @param {Rect} r
  * @param {{ w: number, h: number }} screen
+ * @returns {Rect | null}
  */
 export function evenRect (r, screen) {
   const x = Math.max(0, Math.round(r.x)); const y = Math.max(0, Math.round(r.y))
@@ -58,7 +61,7 @@ export function splitFrames (buf) {
   return { frames, rest }
 }
 
-/** ¿Es un cuadro completo (lleva un IDR, NAL tipo 5)? @param {Uint8Array} f */
+/** ¿Es un cuadro completo (lleva un IDR, NAL tipo 5)? @param {Uint8Array} f @returns {boolean} */
 export function isKey (f) {
   for (let i = 0; i + 3 < f.length; i++) {
     if (f[i] === 0 && f[i + 1] === 0 && f[i + 2] === 1 && (f[i + 3] & 0x1f) === 5) return true
@@ -78,8 +81,9 @@ export const PROFILES = /** @type {const} */ ({
 
 /**
  * Los argumentos de ffmpeg para ese rectángulo.
- * @param {{ x: number, y: number, w: number, h: number }} r @param {string} display
+ * @param {Rect} r @param {string} display
  * @param {keyof typeof PROFILES} [profile]
+ * @returns {string[]}
  */
 export function ffmpegArgs (r, display, profile = 'direct') {
   const p = PROFILES[profile]
@@ -99,10 +103,18 @@ export function ffmpegArgs (r, display, profile = 'direct') {
 }
 
 /**
+ * @typedef {object} VideoSource
+ * @property {(r: Rect, onFrame: (f: { key: boolean, data: Uint8Array }) => void, onError: (e: Error & { code: string }) => void, profile?: keyof typeof PROFILES) => void} start
+ * @property {() => void} stop
+ * @property {boolean} running
+ */
+
+/**
  * Un emisor de vídeo: UN rectángulo a la vez. `start` con otro rectángulo rehace la captura (la
  * ventana se movió, o se mira otra), y el primer cuadro de cada captura es completo.
  *
  * @param {{ log?: (m: string) => void, spawn?: typeof nodeSpawn, session?: string, display?: string }} [o]
+ * @returns {Readonly<VideoSource>}
  */
 export function makeVideo ({ log = () => {}, spawn = nodeSpawn, session = process.env.XDG_SESSION_TYPE || '', display = process.env.DISPLAY || ':0' } = {}) {
   /** @type {import('node:child_process').ChildProcess | null} */
@@ -115,7 +127,7 @@ export function makeVideo ({ log = () => {}, spawn = nodeSpawn, session = proces
   }
 
   /**
-   * @param {{ x: number, y: number, w: number, h: number }} r  ya par y dentro de la pantalla (evenRect)
+   * @param {Rect} r  ya par y dentro de la pantalla (evenRect)
    * @param {(f: { key: boolean, data: Uint8Array }) => void} onFrame
    * @param {(e: Error & { code: string }) => void} onError
    * @param {keyof typeof PROFILES} [profile]

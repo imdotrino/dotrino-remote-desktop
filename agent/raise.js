@@ -1,20 +1,22 @@
 /**
- * raise.js — traer una ventana al frente, con el foco, en la pantalla de la máquina.
- *
- * Elegir una ventana en la tableta es decir «quiero trabajar en esta» (dueño, 2026-11-16): si
- * otra la tapa en la máquina, un toque caería en la de encima. Así lo que se ve y lo que se toca
- * coinciden.
- *
- * La accesibilidad no lo sabe hacer (`GrabFocus` sobre una ventana devuelve `false`, probado en
- * XFCE), así que se le pide al gestor de ventanas con `xdotool`, que en X11 manda el
- * `_NET_ACTIVE_WINDOW` de siempre. Solo X11: en Wayland ningún programa puede traer ventanas al
- * frente, por diseño. Cuando no se puede se dice con su `code` (`no-raise`), y la tableta lo
- * enseña: la vista se centra igual.
+ * raise.js — qué ventana X11 es una ventana de accesibilidad, cuando basta con la que más se parece:
+ * traerla al frente o leer su icono. Para cerrarla o moverla hace falta estar seguro, y eso lo decide
+ * `matchWindows` (wm.js).
  */
 import { execFile } from 'node:child_process'
 
-/** @param {string} cmd @param {string[]} args @returns {Promise<string>} */
-const run = (cmd, args) => new Promise((resolve, reject) => {
+/** @typedef {import('./scene.js').Rect} Rect */
+/**
+ * Una ventana X11: su título y, si se pudieron leer, su sitio y su tamaño.
+ * @typedef {{ name: string, x?: number, y?: number, w?: number, h?: number }} WindowInfo
+ */
+
+/**
+ * Corre una herramienta de X11 y devuelve lo que escribe. Falla si tarda más de 3 s.
+ * @param {string} cmd @param {string[]} args
+ * @returns {Promise<string>}
+ */
+export const run = (cmd, args) => new Promise((resolve, reject) => {
   execFile(cmd, args, { timeout: 3000 }, (err, stdout) => { if (err) reject(err); else resolve(String(stdout)) })
 })
 
@@ -26,6 +28,7 @@ const fail = (code, message) => Object.assign(new Error(message), { code })
  * de accesibilidad el nombre del perfil («… - Google Chrome - Santiago»). Vale igual, o uno al
  * principio del otro (y no vacío).
  * @param {string} x11 @param {string} a11y
+ * @returns {boolean}
  */
 export function sameTitle (x11, a11y) {
   if (!x11 || !a11y) return false
@@ -38,9 +41,9 @@ export function sameTitle (x11, a11y) {
  * («… - Google Chrome - Santiago», «High memory usage - 1.2 GB»). Por eso, en orden: el título
  * exacto; si no, la que está en el mismo sitio con el mismo tamaño; si no, la de título más
  * parecido (el de X11 suele ser el principio del de accesibilidad).
- * @param {Array<{ id: string, name: string, x?: number, y?: number, w?: number, h?: number }>} cands
+ * @param {Array<WindowInfo & { id: string }>} cands
  * @param {string} title
- * @param {{ x: number, y: number, w: number, h: number } | null} [rect]
+ * @param {Rect | null} [rect]
  * @returns {string | null}
  */
 export function pickWindow (cands, title, rect = null) {
@@ -69,25 +72,26 @@ export function pickWindow (cands, title, rect = null) {
 }
 
 /**
- * Trae al frente la ventana de ese proceso que corresponde a esa ventana de accesibilidad.
- * @param {{ pid: number, title: string, rect?: { x: number, y: number, w: number, h: number } | null, session?: string, exec?: typeof run }} o
+ * El título, el sitio y el tamaño de una ventana X11 (`xdotool`). Falla si la ventana ya no está.
+ * @param {string} id @param {typeof run} [exec]
+ * @returns {Promise<WindowInfo>}
  */
-export async function raiseWindow ({ pid, title, rect = null, session = process.env.XDG_SESSION_TYPE || '', exec = run }) {
-  if (session === 'wayland') throw fail('no-raise', 'Wayland does not let a program bring windows to the front')
-  const cands = await windowsOf(pid, exec)
-  const win = pickWindow(cands, title, rect)
-  if (!win) throw fail('window-not-found', `no window like "${title.slice(0, 60)}" in process ${pid}`)
-  await exec('xdotool', ['windowactivate', win])
-  return { window: win }
+export async function windowInfo (id, exec = run) {
+  const out = await exec('xdotool', ['getwindowname', id, 'getwindowgeometry', '--shell', id])
+  const [name = '', ...rest] = out.split('\n')
+  /** @type {Record<string, number | undefined>} */
+  const kv = {}
+  for (const l of rest) { const m = /^([A-Z]+)=(-?\d+)$/.exec(l.trim()); if (m) kv[m[1]] = Number(m[2]) }
+  return { name: name.trim(), x: kv.X, y: kv.Y, w: kv.WIDTH, h: kv.HEIGHT }
 }
 
 /**
  * Las ventanas X11 de un proceso, con su título, sitio y tamaño (para `pickWindow`).
- * @param {number} pid @param {typeof run} [exec]
- * @param {string} [missing]  el `code` si falta xdotool (lo que no se puede hacer sin él)
- * @returns {Promise<Array<{ id: string, name: string, x?: number, y?: number, w?: number, h?: number }>>}
+ * @param {number} pid @param {typeof run} exec
+ * @param {string} missing  el `code` si falta xdotool (lo que no se puede hacer sin él)
+ * @returns {Promise<Array<WindowInfo & { id: string }>>}
  */
-export async function windowsOf (pid, exec = run, missing = 'no-raise') {
+export async function windowsOf (pid, exec, missing) {
   /** @type {string[]} */
   let ids
   try {
@@ -98,53 +102,12 @@ export async function windowsOf (pid, exec = run, missing = 'no-raise') {
     // `search` sale con 1 cuando no encuentra nada: no hay ventana de ese proceso.
     throw fail('window-not-found', `no window of process ${pid}`)
   }
-  /** @type {Array<{ id: string, name: string, x?: number, y?: number, w?: number, h?: number }>} */
+  /** @type {Array<WindowInfo & { id: string }>} */
   const cands = []
   for (const id of ids) {
     try {
-      const out = await exec('xdotool', ['getwindowname', id, 'getwindowgeometry', '--shell', id])
-      const [name = '', ...rest] = out.split('\n')
-      /** @type {Record<string, number>} */
-      const kv = {}
-      for (const l of rest) { const m = /^([A-Z]+)=(-?\d+)$/.exec(l.trim()); if (m) kv[m[1]] = Number(m[2]) }
-      cands.push({ id, name: name.trim(), x: kv.X, y: kv.Y, w: kv.WIDTH, h: kv.HEIGHT })
+      cands.push({ id, ...await windowInfo(id, exec) })
     } catch (_) { /* una ventana que se cerró mientras se miraba */ }
   }
   return cands
-}
-
-/**
- * La ventana activa DE VERDAD, según el gestor de ventanas: `{ pid, title, window, x, y, w, h }`,
- * o `null` si no se puede saber (Wayland, sin xdotool). La accesibilidad la informa mal: una app
- * de Electron se queda «activa» para siempre (visto el 2026-11-16 con dos ventanas activas a la
- * vez), y una app sin accesibilidad (la terminal de Dotrino, hecha con iced) ni siquiera sale.
- * Con la posición, el agente puede enseñar esa ventana como un hueco con vídeo.
- * @param {{ session?: string, exec?: typeof run }} [o]
- * @returns {Promise<{ pid: number, title: string, window: string, x: number, y: number, w: number, h: number } | null>}
- */
-export async function activeWindow ({ session = process.env.XDG_SESSION_TYPE || '', exec = run } = {}) {
-  if (session === 'wayland') return null
-  let out
-  try {
-    out = await exec('xdotool', ['getactivewindow', 'getwindowname', 'getwindowpid', 'getwindowgeometry', '--shell'])
-  } catch (_) {
-    // Sin xdotool, o sin ventana activa (el escritorio): no se sabe, y se usa la accesibilidad.
-    return null
-  }
-  return parseActive(out)
-}
-
-/**
- * Lee lo que contesta `xdotool getactivewindow getwindowname getwindowpid getwindowgeometry --shell`.
- * @param {string} out
- */
-export function parseActive (out) {
-  const lines = out.split('\n')
-  const title = (lines[0] || '').trim()
-  const pid = Number((lines[1] || '').trim())
-  /** @type {Record<string, string>} */
-  const kv = {}
-  for (const l of lines.slice(2)) { const m = /^([A-Z]+)=(.*)$/.exec(l.trim()); if (m) kv[m[1]] = m[2] }
-  if (!pid || !kv.WINDOW) return null
-  return { pid, title, window: kv.WINDOW, x: Number(kv.X), y: Number(kv.Y), w: Number(kv.WIDTH), h: Number(kv.HEIGHT) }
 }

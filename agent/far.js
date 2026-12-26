@@ -27,13 +27,18 @@ export const IDLE_MS = 60_000
 /** @typedef {import('@dotrino/remote-agent/far').FoundAgent} FoundAgent */
 /** @typedef {import('@dotrino/remote-agent/far').DiscoverState} DiscoverState */
 /** @typedef {import('@dotrino/remote-agent/client').RemoteAgentClient} RemoteAgentClient */
-/** @typedef {{ device?: string | null, send: (p: object) => unknown, on: (ev: 'message' | 'close', cb: (msg?: any) => void) => unknown }} SessionLike */
+/** @typedef {{ device?: string | null, send: (p: object) => unknown, on: (ev: 'message' | 'close', cb: (msg?: unknown) => void) => unknown }} SessionLike */
+/** @typedef {import('./link.js').AgentLink} AgentLink */
 /** @typedef {NodeJS.ErrnoException & { reason?: string }} Thrown */
 
 /** @type {(code: string, message: string) => Error & { code: string }} */
 const fail = (code, message) => Object.assign(new Error(message), { code })
 
-/** Un fallo, como lo entiende la ventana: con su `code` y, si lo trae, su `reason` (`missing-cap`). @param {unknown} err */
+/**
+ * Un fallo, como lo entiende la ventana: con su `code` y, si lo trae, su `reason` (`missing-cap`).
+ * @param {unknown} err
+ * @returns {{ type: 'fail', code: string, message: string, reason?: string }}
+ */
 export function failOf (err) {
   const e = /** @type {Thrown | null | undefined} */ (err)
   return { type: 'fail', code: e?.code || 'unreachable', message: e?.message || String(err), ...(e?.reason ? { reason: e.reason } : {}) }
@@ -42,13 +47,14 @@ export function failOf (err) {
 /**
  * @param {object} opts
  * @param {string} opts.dir                         la carpeta del enlace de este agente.
- * @param {() => any} opts.loadLink                 el enlace, leído cada vez.
+ * @param {() => AgentLink | null} opts.loadLink    el enlace, leído cada vez.
  * @param {string} opts.kind                        el tipo de agente que se busca (`remote-desktop-agent`).
  * @param {typeof discoverAgents} [opts.discover]   para las pruebas.
  * @param {typeof connectAgent} [opts.connect]      para las pruebas.
  * @param {number} [opts.discoverMs]
  * @param {number} [opts.idleMs]
  * @param {(line: string) => void} [opts.log]
+ * @returns {{ list: () => Promise<FoundAgent[]>, via: (session: SessionLike, ref: unknown) => Promise<void>, close: () => void }}
  */
 export function makeFar ({ dir, loadLink, kind, discover = discoverAgents, connect = connectAgent, discoverMs = DISCOVER_MS, idleMs = IDLE_MS, log = (line) => console.error(line) }) {
   /** @type {FoundAgent[] | null} */

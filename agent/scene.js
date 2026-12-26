@@ -6,7 +6,7 @@
  *
  * El cable:
  *   agente → cliente
- *     { type:'scene', seq, screen:{w,h}, wins:[{id,app,name,active}], nodes:[Node…] }   entera
+ *     { type:'scene', seq, screen:{w,h}, wins:[Win…], nodes:[Node…] }   entera
  *     { type:'patch', seq, base, screen?, wins?, order?, put:[Node…], del:[id…] }      lo que cambió
  *   `base` es el `seq` sobre el que se aplica: si el cliente no lo tiene, pide la escena
  *   entera (`{ type:'scene' }`) en vez de pintar algo a medias.
@@ -15,25 +15,43 @@
  */
 
 /** @typedef {import('./atspi.js').Node} Node */
-/** @typedef {{ id: number, app: string, name: string, active: boolean }} Win */
+/** @typedef {{ x: number, y: number, w: number, h: number }} Rect */
+/** Una orden a una ventana. */
+/** @typedef {'close' | 'minimize' | 'maximize' | 'restore' | 'move' | 'raise'} WindowOp */
+/** Lo que una ventana puede permitir o no. Restaurar y traer al frente no son permisos: no se niegan. */
+/** @typedef {'close' | 'minimize' | 'maximize' | 'move'} WindowCan */
+/**
+ * Una ventana. Lo de `can` en adelante lo sabe el gestor de ventanas (wm.js) y no siempre está:
+ * `can`, qué órdenes permite; `min`, minimizada (no tiene nodos); `max`, maximizada; `modal`, un
+ * diálogo que hay que contestar antes de seguir.
+ * @typedef {{ id: number, app: string, name: string, active: boolean,
+ *   can?: WindowCan[], min?: true, max?: true, modal?: true }} Win
+ */
 /** @typedef {{ seq: number, screen: { w: number, h: number }, wins: Win[], nodes: Node[] }} Scene */
 /**
  * @typedef {{ seq: number, base: number, screen?: { w: number, h: number }, wins?: Win[],
  *   order?: number[], put: Node[], del: number[] }} Patch
  */
 
-/** Dos nodos iguales, campo a campo (los que viajan). @param {Node} a @param {Node} b */
+/** @param {unknown[]} [a] @param {unknown[]} [b] */
+const sameList = (a = [], b = []) => a.length === b.length && a.every((v, i) => v === b[i])
+/** Dos valores que viajan, iguales por dentro. @param {unknown} a @param {unknown} b */
+const same = (a, b) => a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b))
+
+/** Dos nodos iguales, campo a campo (los que viajan). @param {Node} a @param {Node} b @returns {boolean} */
 export function sameNode (a, b) {
   if (a.p !== b.p || a.r !== b.r || a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h) return false
   if (a.n !== b.n || a.t !== b.t || a.s !== b.s || a.hole !== b.hole) return false
-  const aa = a.a || []; const ba = b.a || []
-  return aa.length === ba.length && aa.every((v, i) => v === ba[i])
+  return sameList(a.a, b.a) && same(a.f, b.f) && same(a.l, b.l)
 }
 
 /** @param {{ w: number, h: number }} a @param {{ w: number, h: number }} b */
 const sameScreen = (a, b) => a.w === b.w && a.h === b.h
+/** @param {Win} a @param {Win} b */
+const sameWin = (a, b) => a.id === b.id && a.app === b.app && a.name === b.name && a.active === b.active &&
+  a.min === b.min && a.max === b.max && a.modal === b.modal && !a.can === !b.can && sameList(a.can, b.can)
 /** @param {Win[]} a @param {Win[]} b */
-const sameWins = (a, b) => a.length === b.length && a.every((w, i) => w.id === b[i].id && w.app === b[i].app && w.name === b[i].name && w.active === b[i].active)
+const sameWins = (a, b) => a.length === b.length && a.every((w, i) => sameWin(w, b[i]))
 
 /**
  * Lo que cambió de `prev` a `next`. `null` si no cambió nada (no se manda nada: una pantalla
@@ -99,9 +117,10 @@ export function applyPatch (scene, patch) {
 }
 
 /**
- * El tamaño del escritorio: lo que abarcan las ventanas. AT-SPI no da el tamaño de la
- * pantalla; el fondo de escritorio (una ventana a pantalla completa) suele darlo de hecho.
+ * El tamaño del escritorio cuando no se le puede preguntar al servidor X: lo que abarcan las
+ * ventanas. AT-SPI no da el tamaño de la pantalla; el fondo de escritorio (una ventana a pantalla completa) suele darlo de hecho.
  * @param {Array<{ ext: number[] }>} wins
+ * @returns {{ w: number, h: number }}
  */
 export function screenOf (wins) {
   let w = 0; let h = 0

@@ -1,7 +1,9 @@
 import { defineConfig } from 'vite'
 import { execSync } from 'node:child_process'
-import { copyFileSync, mkdirSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync } from 'node:fs'
 import prerender from '@dotrino/prerender/vite'
+
+const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 
 // Inyecta <meta name="commit"> con el hash del build (§3): permite verificar qué versión sirve
 // el dominio y diagnosticar cachés viejas de SW/CDN.
@@ -33,6 +35,8 @@ function spaRoutes () {
 
 export default defineConfig({
   base: '/',
+  // La versión que declara y enseña la página (src/compat.js, §14).
+  define: { __APP_VERSION__: JSON.stringify(version) },
   plugins: [prerender(), commitMeta(), spaRoutes()],
   resolve: { dedupe: ['@dotrino/identity', '@dotrino/proxy-client'] },
   server: { port: 3410, host: true }

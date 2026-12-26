@@ -15,24 +15,48 @@
  */
 import { makeReader, openA11yBus, setA11y, restoreA11y } from './atspi.js'
 import { diff, screenOf } from './scene.js'
-import { activeWindow, sameTitle } from './raise.js'
-import { makeClientWindows } from './wm.js'
+import { shareFont } from './tree.js'
+import { pickWindow, sameTitle } from './raise.js'
+import { makeWindowManager, matchWindows } from './wm.js'
 
 export const SETTLE_MS = 120
 export const WINDOWS_MS = 1000
 export const FULL_MS = 5000
+/** Lo que tarda el gestor de ventanas en cumplir una orden: después se vuelve a mirar. */
+const COMMAND_MS = 150
+/** Lo que queda siempre a la vista de una ventana que se mueve, para poder volver a cogerla. */
+const GRIP = 80
 
 /** @typedef {import('./scene.js').Scene} Scene */
 /** @typedef {import('./scene.js').Patch} Patch */
 /** @typedef {import('./atspi.js').Node} Node */
+/** @typedef {import('./wm.js').ClientWindow} ClientWindow */
+/**
+ * @typedef {object} Desktop
+ * @property {(onPatch: (p: Patch) => void) => Promise<{ scene: Scene, unwatch: () => void }>} watch
+ * @property {number} watching  cuántos miran ahora
+ * @property {Scene} scene  la última leída
+ * @property {(id: number) => Promise<number>} pidOf
+ * @property {boolean} manages  ¿se les puede dar órdenes a las ventanas? (X11 con gestor de ventanas)
+ * @property {(id: number, op: import('./scene.js').WindowOp, to?: { x: number, y: number }) => Promise<void>} command
+ *   una orden a una ventana de la escena; `to`: dónde queda su esquina al moverla
+ * @property {import('./atspi.js').Reader | null} reader  `null` si nadie mira
+ * @property {() => Promise<void>} stop
+ */
+
+/** @type {(code: string, message: string) => Error & { code: string }} */
+const fail = (code, message) => Object.assign(new Error(message), { code })
 
 /**
- * @param {{ log?: (msg: string) => void, a11y?: boolean }} [opts]
+ * @param {{ log?: (msg: string) => void, a11y?: boolean, wm?: ReturnType<typeof makeWindowManager>,
+ *   connect?: typeof openA11yBus, read?: typeof makeReader }} [opts]
  *   `a11y`: encender la accesibilidad del escritorio mientras haya alguien mirando (por
- *   defecto sí). Se deja como estaba al irse el último.
+ *   defecto sí). Se deja como estaba al irse el último. `wm`, `connect` y `read`, para las pruebas.
+ * @returns {Readonly<Desktop>}
  */
 export function makeDesktop (opts = {}) {
   const log = opts.log || (() => {})
+  const wm = opts.wm || makeWindowManager({ log })
   /** @type {Awaited<ReturnType<typeof openA11yBus>> | null} */
   let conn = null
   /** @type {ReturnType<typeof makeReader> | null} */
@@ -43,12 +67,20 @@ export function makeDesktop (opts = {}) {
   let scene = { seq: 0, screen: { w: 0, h: 0 }, wins: [], nodes: [] }
   /** @type {Map<number, { key: string, app: string, nodes: Node[] }>} lo leído de cada ventana */
   const perWin = new Map()
+  /** @type {Map<number, import('./atspi.js').Font | undefined>} la letra común de cada ventana */
+  const fonts = new Map()
   /** @type {Set<(p: Patch) => void>} */
   const watchers = new Set()
   /** @type {Map<string, number>} el proceso de cada app, por su nombre en el bus */
   const pids = new Map()
   /** @type {Map<number, number>} el proceso de cada ventana sin accesibilidad (por su id de nodo) */
   const synthPids = new Map()
+  /** @type {import('./wm.js').WindowsNow | null} lo último que dijo el gestor de ventanas */
+  let managed = null
+  /** @type {Map<number, string>} ventana de la escena → la del gestor, solo si no hay duda */
+  let clientIds = new Map()
+  /** @type {Map<string, number>} ventana del gestor → su id en la escena: minimizada sigue siendo la misma */
+  const sceneIds = new Map()
   /** @type {Set<string>} apps (su nombre en el bus) con algo nuevo */
   const dirtyApps = new Set()
   let fullDue = true
@@ -60,12 +92,10 @@ export function makeDesktop (opts = {}) {
   let running = Promise.resolve()
   /** @type {Promise<void> | null} */
   let starting = null
-  /** Las ventanas que solo conoce el gestor de ventanas (wm.js). */
-  const clients = makeClientWindows()
 
   async function start () {
-    conn = await openA11yBus()
-    reader = makeReader(conn.bus)
+    conn = await (opts.connect || openA11yBus)()
+    reader = (opts.read || makeReader)(conn.bus)
     if (opts.a11y !== false) {
       try { a11yBefore = await setA11y(conn.session, true) } catch (e) { log(`could not turn accessibility on: ${/** @type {Error} */ (e).message}`) }
     }
@@ -113,82 +143,152 @@ export function makeDesktop (opts = {}) {
   /** Lee lo que haga falta y avisa con el parche, si cambió algo. */
   async function refresh () {
     if (!reader) return
-    const wins = await reader.windows()
-    // Cuál está activa lo dice el gestor de ventanas si se le puede preguntar: la accesibilidad
-    // la informa mal (una app de Electron se queda «activa» para siempre).
-    const real = await activeWindow()
-    /** @type {Map<typeof wins[number], number>} el proceso de cada ventana */
+    const rd = reader
+    const [all, now] = await Promise.all([rd.windows(), wm.read()])
+    managed = now
+    /** @type {Map<number, number>} el proceso de cada ventana */
     const pidOfWin = new Map()
-    for (const w of wins) {
+    for (const w of all) {
       let pid = pids.get(w.ref[0])
-      if (pid == null) { try { pid = await reader.pidOf(w.id) } catch (_) { pid = -1 } pids.set(w.ref[0], pid) }
-      pidOfWin.set(w, pid)
+      if (pid == null) { try { pid = await rd.pidOf(w.id) } catch (_) { pid = -1 } pids.set(w.ref[0], pid) }
+      pidOfWin.set(w.id, pid)
     }
-    /** @type {Node | null} la ventana activa cuando no publica accesibilidad */
-    let synth = null
-    if (real) {
-      for (const w of wins) w.active = pidOfWin.get(w) === real.pid && sameTitle(real.title, w.name)
-      // Por si dos casan por el principio del título: la de título más largo que case, una sola.
-      const act = wins.filter((w) => w.active)
-      if (act.length > 1) { const best = act.reduce((a, b) => (b.name.length > a.name.length ? b : a)); for (const w of act) w.active = w === best }
+    const pidOf = (/** @type {number} */ id) => pidOfWin.get(id) ?? -1
+
+    const clients = now ? now.windows : []
+    const pairs = matchWindows(all.map((w) => ({ id: w.id, pid: pidOf(w.id), name: w.name, x: w.ext[0], y: w.ext[1], w: w.ext[2], h: w.ext[3] })), clients, clientIds)
+    clientIds = new Map(pairs)
+    /** @type {Map<number, ClientWindow>} lo que dice el gestor de cada ventana de la escena */
+    const clientOf = new Map()
+    for (const c of clients) for (const [id, x] of pairs) if (x === c.window) { clientOf.set(id, c); sceneIds.set(x, id) }
+    for (const x of sceneIds.keys()) if (!clients.some((c) => c.window === x)) sceneIds.delete(x)
+    // Hay apps que siguen diciendo que se ve una ventana minimizada: manda el gestor.
+    // Y hay programas (xfwm4) con una ventana interna fuera de la pantalla, que nadie ha visto nunca.
+    const nowhere = (/** @type {typeof all[number]} */ { ext: [x, y, w, h] }) => !!now && (x + w <= 0 || y + h <= 0 || x >= now.screen.w || y >= now.screen.h)
+    const wins = all.filter((w) => { const c = clientOf.get(w.id); return c ? !c.min : !nowhere(w) })
+
+    // Cuál está activa lo dice el gestor de ventanas si se le puede preguntar: la accesibilidad
+    // la informa mal (una app de Electron se queda «activa» para siempre). Si dice que ninguna,
+    // ninguna.
+    const real = now && now.active
+    if (now) {
+      // Sin pareja segura (dos ventanas iguales), la de título más largo que case: una sola.
+      const act = real && (wins.find((w) => pairs.get(w.id) === real.window) ||
+        wins.filter((w) => !pairs.has(w.id) && pidOf(w.id) === real.pid && sameTitle(real.title, w.name)).sort((a, b) => b.name.length - a.name.length)[0])
+      for (const w of wins) w.active = w === act
     }
     wins.sort((a, b) => Number(a.active) - Number(b.active))
-    // LAS APPS SIN ACCESIBILIDAD (la Terminal de Dotrino, un juego) no salen en la lista de AT-SPI:
-    // se toman del gestor de ventanas, cada una como un hueco entero con su sitio y su título, que
-    // lleva vídeo. Las de debajo van primero; la activa, encima de todo.
-    const covered = new Set([...pidOfWin.values()].filter((p) => p > 0))
-    const extra = (await clients.list(covered)) || []
+
+    // LAS VENTANAS SIN ACCESIBILIDAD (la Terminal de Dotrino, un juego) no salen en la lista de
+    // AT-SPI: se toman del gestor de ventanas, cada una como un hueco entero con su sitio y su
+    // título, que lleva vídeo. Las de debajo van primero; la activa, encima de todo. LAS
+    // MINIMIZADAS van en la lista sin nodos: están para poder recuperarlas.
+    const paired = new Set(pairs.values())
+    // De un proceso con ventanas sin emparejar no se sabe si esta es otra o es una de esas.
+    const unsure = new Set(all.filter((w) => !pairs.has(w.id)).map((w) => pidOf(w.id)))
+    const anyActive = wins.some((w) => w.active)
     synthPids.clear()
+    /** @type {ClientWindow[]} */
+    const minimized = []
     /** @type {Node[]} */
     const below = []
-    /** @param {{ window: string, pid: number, title: string, x: number, y: number, w: number, h: number }} c @param {boolean} active */
-    const hole = (c, active) => {
-      const id = /** @type {ReturnType<typeof makeReader>} */ (reader).idOf([':x11', `/window/${c.window}`])
-      synthPids.set(id, c.pid)
-      return /** @type {Node} */ ({ id, p: 0, r: 'frame', n: c.title, x: c.x, y: c.y, w: c.w, h: c.h, s: active ? 'a' : '', hole: 1 })
+    /** @type {Node | null} la ventana activa cuando no publica accesibilidad */
+    let synth = null
+    /** El id de una ventana que solo conoce el gestor. @param {ClientWindow} c */
+    const idFor = (c) => {
+      const id = sceneIds.get(c.window) ?? rd.idOf([':x11', `/window/${c.window}`])
+      synthPids.set(id, c.pid); clientOf.set(id, c); clientIds.set(id, c.window)
+      return id
     }
-    const anyActive = wins.some((w) => w.active)
-    for (const c of extra) {
-      const active = !anyActive && !!real && real.window === c.window
-      if (active) synth = hole(c, true); else below.push(hole(c, false))
+    for (const c of clients) {
+      if (c.min) {
+        if (c.shown && (paired.has(c.window) || !unsure.has(c.pid))) minimized.push(c)
+        continue
+      }
+      const active = !anyActive && c.window === real?.window
+      if (paired.has(c.window) || c.w <= 0 || c.h <= 0 || !(active || (c.shown && !unsure.has(c.pid)))) continue
+      /** @type {Node} */
+      const hole = { id: idFor(c), p: 0, r: 'frame', n: c.title, x: c.x, y: c.y, w: c.w, h: c.h, s: active ? 'a' : '', hole: 1 }
+      if (active) synth = hole; else below.push(hole)
     }
-    // La activa sin accesibilidad de un proceso que sí la publica en otras ventanas: igual, un hueco.
-    if (real && !anyActive && !synth && real.w > 0 && real.h > 0) synth = hole({ ...real, title: real.title }, true)
+
     const full = fullDue
     fullDue = false
     const dirty = new Set(dirtyApps)
     dirtyApps.clear()
     const alive = new Set(wins.map((w) => w.id))
-    for (const id of perWin.keys()) if (!alive.has(id)) perWin.delete(id)
+    for (const id of perWin.keys()) if (!alive.has(id)) { perWin.delete(id); fonts.delete(id) }
     await Promise.all(wins.map(async (w) => {
       const key = w.ext.join(',') + (w.active ? 'a' : '') + w.name
       const had = perWin.get(w.id)
       if (!full && had && had.key === key && !dirty.has(w.app) && !dirty.has(w.ref[0])) return
-      const nodes = /** @type {ReturnType<typeof makeReader>} */ (reader).walkWindow(w.ref)
-      const got = await nodes
-      // Una ventana que no publica nada por dentro (Chrome arrancado sin accesibilidad, un
-      // juego) es un HUECO entero: se ve que está, con su nombre, y en la fase 2 lleva vídeo.
-      if (got.length === 1) got[0].hole = 1
+      const got = await rd.walkWindow(w.ref, { x: w.ext[0], y: w.ext[1], w: w.ext[2], h: w.ext[3] })
+      if (got.length) fonts.set(w.id, shareFont(got, fonts.get(w.id)))
       perWin.set(w.id, { key, app: w.ref[0], nodes: got })
     }))
     /** @type {Node[]} */
-    const nodes = []
+    const nodes = [...below]
     for (const w of wins) { const p = perWin.get(w.id); if (p) nodes.push(...p.nodes) }
-    nodes.unshift(...below)
     if (synth) nodes.push(synth)
+    /** @param {number} id @param {string} app @param {string} name @param {boolean} active @returns {import('./scene.js').Win} */
+    const entry = (id, app, name, active) => {
+      const c = clientOf.get(id)
+      return { id, app, name, active, ...(c && { can: c.can, ...(c.min && { min: true }), ...(c.max && { max: true }), ...(c.modal && { modal: true }) }) }
+    }
     /** @type {Scene} */
     const next = {
       seq: scene.seq + 1,
-      screen: screenOf(wins),
-      wins: [...below.map((n) => ({ id: n.id, app: n.n || '', name: n.n || '', active: false })),
-        ...wins.map((w) => ({ id: w.id, app: w.app, name: w.name, active: w.active })),
-        ...(synth ? [{ id: synth.id, app: synth.n || '', name: synth.n || '', active: true }] : [])],
+      screen: now ? now.screen : screenOf(wins),
+      wins: [...minimized.map((c) => { const id = idFor(c); return entry(id, scene.wins.find((w) => w.id === id)?.app || c.title, c.title, false) }),
+        ...below.map((n) => entry(n.id, n.n || '', n.n || '', false)),
+        ...wins.map((w) => entry(w.id, w.app, w.name, w.active)),
+        ...(synth ? [entry(synth.id, synth.n || '', synth.n || '', true)] : [])],
       nodes
     }
     const patch = diff(scene, next)
     if (!patch) return
     scene = next
     for (const fn of watchers) { try { fn(patch) } catch (_) {} }
+  }
+
+  /** @type {Desktop['command']} */
+  async function command (id, op, to) {
+    const win = scene.wins.find((w) => w.id === id)
+    if (!win) throw fail('window-not-found', `no window ${id} in the scene`)
+    if (!managed) throw fail('no-window-manager', 'this machine has no window manager that takes orders')
+    const at = scene.nodes.find((n) => n.id === id)
+    let client = clientIds.get(id)
+    if (!client && op === 'raise') {
+      // Traer al frente la que no era no rompe nada: para eso basta con la que más se parece.
+      const pid = await pidOf(id)
+      client = pickWindow(managed.windows.filter((c) => c.pid === pid).map((c) => ({ ...c, id: c.window, name: c.title })), win.name, at) || undefined
+      if (!client) throw fail('window-not-found', `no window like "${win.name.slice(0, 60)}" in process ${pid}`)
+    }
+    if (!client) throw fail('not-allowed', `not sure which window ${id} is: two look the same`)
+    let by
+    if (op === 'move') {
+      if (!at || !to) throw fail('not-allowed', 'only a visible window can be moved')
+      const { w, h } = managed.screen
+      by = {
+        dx: Math.round(Math.min(w - GRIP, Math.max(GRIP - at.w, to.x))) - at.x,
+        dy: Math.round(Math.min(h - GRIP, Math.max(0, to.y))) - at.y
+      }
+    }
+    await wm.command(client, op, by)
+    fullDue = true
+    setTimeout(() => schedule(false), COMMAND_MS).unref()
+  }
+
+  /**
+   * El proceso de la app de un nodo: el de una ventana sin accesibilidad lo sabe el gestor de
+   * ventanas; el resto, el bus de accesibilidad.
+   * @param {number} id
+   */
+  async function pidOf (id) {
+    const p = synthPids.get(id)
+    if (p != null) return p
+    if (!reader) throw fail('not-watching', 'nobody is watching')
+    return reader.pidOf(id)
   }
 
   async function stop () {
@@ -198,7 +298,9 @@ export function makeDesktop (opts = {}) {
     if (conn && a11yBefore) { try { await restoreA11y(conn.session, a11yBefore) } catch (_) {} }
     a11yBefore = null
     conn?.bus.close(); conn?.session.close()
-    conn = null; reader = null; perWin.clear()
+    wm.close()
+    conn = null; reader = null; managed = null
+    perWin.clear(); fonts.clear(); clientIds.clear(); sceneIds.clear()
     scene = { seq: scene.seq, screen: { w: 0, h: 0 }, wins: [], nodes: [] }
   }
 
@@ -223,17 +325,9 @@ export function makeDesktop (opts = {}) {
     get watching () { return watchers.size },
     /** La escena de ahora (la última leída). */
     get scene () { return scene },
-    /**
-     * El proceso de la app de un nodo: el de una ventana sin accesibilidad lo sabe el gestor de
-     * ventanas; el resto, el bus de accesibilidad.
-     * @param {number} id
-     */
-    async pidOf (id) {
-      const p = synthPids.get(id)
-      if (p != null) return p
-      if (!reader) throw Object.assign(new Error('nobody is watching'), { code: 'not-watching' })
-      return reader.pidOf(id)
-    },
+    pidOf,
+    get manages () { return !!managed },
+    command,
     /** El lector, para actuar (clic, teclas). `null` si nadie mira. */
     get reader () { return reader },
     stop

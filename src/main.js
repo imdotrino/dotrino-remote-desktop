@@ -20,8 +20,10 @@ import { keyLabel } from '@dotrino/identity/capabilities'
 import { applyPatch } from '../agent/scene.js'
 import { makeView } from './render.js'
 import { makeVideoLayer, canDecode } from './video.js'
+import { makeWindowBar } from './winbar.js'
 import { demoScene } from './demo.js'
 import { identity, getLink } from './vault.js'
+import { MINE, judgeAgent } from './compat.js'
 
 /** @typedef {import('../agent/scene.js').Scene} Scene */
 /** @typedef {import('./types').AgentError} AgentError */
@@ -92,10 +94,31 @@ const M = {
     err_no_raise: 'Esa máquina no deja traer ventanas al frente desde aquí: la ves, pero puede estar tapada por otra.',
     err_window_gone: 'Esa ventana ya no está abierta.',
     err_no_video: 'Esa máquina no puede enviar la imagen de esta ventana (le falta ffmpeg, o usa Wayland).',
+    err_not_allowed: 'Esa ventana no permite hacer eso.',
+    err_no_manager: 'Esa máquina ya no deja mover ni cerrar ventanas desde aquí.',
+    winbar: 'Botones de la ventana',
+    win_none: 'Ninguna ventana activa',
+    win_move: 'Mover la ventana',
+    win_minimize: 'Minimizar',
+    win_maximize: 'Maximizar',
+    win_restore: 'Volver a su tamaño',
+    win_close: 'Cerrar la ventana',
+    win_modal: 'Espera tu respuesta',
+    move_hint: 'Arrastra para mover la ventana. Con teclado: flechas, Intro para dejarla y Esc para salir.',
+    win_minimized: (n) => `${n} (minimizada)`,
+    zones: (n) => `Esta ventana tiene ${n} zonas que solo se ven como imagen, de una en una.`,
+    zones_next: 'Ver la siguiente',
     err_old_agent: 'Esa máquina tiene una versión anterior del escritorio remoto: actualízala para ver la imagen de las ventanas, sus iconos y traerlas al frente.',
     video_wait: 'La imagen de esta ventana solo viaja por conexión directa entre tus aparatos. Esperando a que se abra…',
     video_loading: 'Cargando imagen…',
     video_low: 'Imagen reducida: tus aparatos no están conectados directamente, y así gasta menos.',
+    version_page: (v) => `Página ${v}`,
+    version_agent: (v) => `Agente ${v}`,
+    version_agent_none: 'Agente sin versión',
+    warn_undeclared: (n) => `El programa de ${n} no dice qué versión es. Actualízalo en esa máquina.`,
+    warn_broken: (n, v) => `La versión ${v} del programa de ${n} tiene un fallo conocido. Actualízalo en esa máquina.`,
+    warn_old_agent: (n) => `Esta página y el programa de ${n} ya no se entienden. Actualiza el programa en esa máquina.`,
+    warn_old_page: (n) => `Esta página y el programa de ${n} ya no se entienden. Recarga la página para tener la última versión.`,
     error: 'Error: '
   },
   en: {
@@ -154,10 +177,31 @@ const M = {
     err_no_raise: 'That machine does not let windows be brought to the front from here: you see it, but another may cover it.',
     err_window_gone: 'That window is no longer open.',
     err_no_video: 'That machine cannot send the picture of this window (it lacks ffmpeg, or uses Wayland).',
+    err_not_allowed: 'That window does not allow that.',
+    err_no_manager: 'That machine no longer lets windows be moved or closed from here.',
+    winbar: 'Window buttons',
+    win_none: 'No active window',
+    win_move: 'Move the window',
+    win_minimize: 'Minimize',
+    win_maximize: 'Maximize',
+    win_restore: 'Back to its size',
+    win_close: 'Close the window',
+    win_modal: 'Waiting for your answer',
+    move_hint: 'Drag to move the window. With a keyboard: arrows, Enter to drop it and Esc to leave.',
+    win_minimized: (n) => `${n} (minimized)`,
+    zones: (n) => `This window has ${n} areas that can only be seen as a picture, one at a time.`,
+    zones_next: 'See the next one',
     err_old_agent: 'That machine runs an older version of the remote desktop: update it to see the picture of windows, their icons, and bring them to the front.',
     video_wait: 'The picture of this window only travels over a direct connection between your devices. Waiting for it to open…',
     video_loading: 'Loading picture…',
     video_low: 'Reduced picture: your devices are not connected directly, so it uses less data.',
+    version_page: (v) => `Page ${v}`,
+    version_agent: (v) => `Agent ${v}`,
+    version_agent_none: 'Agent without a version',
+    warn_undeclared: (n) => `The program on ${n} does not say which version it is. Update it on that machine.`,
+    warn_broken: (n, v) => `Version ${v} of the program on ${n} has a known fault. Update it on that machine.`,
+    warn_old_agent: (n) => `This page and the program on ${n} no longer understand each other. Update the program on that machine.`,
+    warn_old_page: (n) => `This page and the program on ${n} no longer understand each other. Reload the page to get the latest version.`,
     error: 'Error: '
   }
 }
@@ -205,6 +249,8 @@ function errorText (err) {
   if (e?.code === 'no-a11y-bus') return t('err_no_a11y')
   if (e?.code === 'no-raise') return t('err_no_raise')
   if (e?.code === 'no-video') return t('err_no_video')
+  if (e?.code === 'not-allowed') return t('err_not_allowed')
+  if (e?.code === 'no-window-manager') return t('err_no_manager')
   // Un agente de antes no conoce lo nuevo (el vídeo, traer al frente): §14, la incompatibilidad
   // se dice con palabras, no como el error crudo del agente.
   if (e?.code === 'unknown-type') return t('err_old_agent')
@@ -263,7 +309,7 @@ async function render () {
  * @param {DesktopLink} link
  */
 function machinesScreen (link) {
-  const node = el(`<section class="machines" data-testid="machines"><span class="mlabel">${t('machines_title')}</span><div class="machine-list"></div><p class="status" data-testid="machines-status"></p></section>`)
+  const node = el(`<section class="machines" data-testid="machines"><span class="mlabel">${t('machines_title')}</span><div class="machine-list"></div><p class="status" data-testid="machines-status"></p><small class="versions" data-testid="versions">${t('version_page', MINE.version)}</small></section>`)
   const list = $(node, '.machine-list')
   const status = $(node, '.status')
   /** @type {import('@dotrino/proxy-client').WebSocketProxyClient | null} */
@@ -337,13 +383,16 @@ function desktopScreen (link, sub, name = '') {
   const demo = sub === 'demo'
   const node = el(`<section class="desktop" data-testid="desktop">
     <div class="dbar">
-      <span class="dbar-fill"></span>
+      <small class="versions dbar-fill" data-testid="versions">${t('version_page', MINE.version)}</small>
       <span class="seg" role="group" aria-label="${t('touch_mode')}"><button class="btn" data-mode="pan" data-testid="mode-pan">✋ ${t('mode_pan')}</button><button class="btn" data-mode="mouse" data-testid="mode-mouse">🖱 ${t('mode_mouse')}</button></span>
       <button class="btn" data-testid="keyboard">${t('keyboard')}</button>
       ${demo ? '' : `<button class="btn" data-testid="disconnect">${t('disconnect')}</button>`}
     </div>
     <p class="status" data-testid="desktop-status">${demo ? t('demo_note') : t('connecting', esc(name))}</p>
+    <p class="vwarn" role="status" data-testid="version-warning" hidden></p>
     <form class="unlock" data-testid="unlock" hidden><input type="password" autocomplete="off" data-testid="unlock-code" aria-label="${t('code_label')}" placeholder="${t('code_label')}"><button class="btn" data-testid="unlock-send">${t('code_send')}</button></form>
+    <div class="winbar" role="toolbar" data-testid="winbar" aria-label="${t('winbar')}" hidden></div>
+    <p class="zones" data-testid="zones" hidden><span></span> <button class="btn" data-testid="zones-next">${t('zones_next')}</button></p>
     <div class="stage"><svg class="screen" data-testid="screen" preserveAspectRatio="xMidYMin meet"></svg></div>
     <input class="hscroll" type="range" min="0" max="1000" value="0" data-testid="hscroll" aria-label="${t('hscroll')}" hidden>
     <div class="tbwrap">
@@ -358,6 +407,8 @@ function desktopScreen (link, sub, name = '') {
   </section>`)
   const svg = /** @type {SVGSVGElement} */ ($(node, 'svg'))
   const status = $(node, '.status')
+  const versions = $(node, '.versions')
+  const versionWarning = /** @type {HTMLElement} */ ($(node, '.vwarn'))
   const keys = /** @type {HTMLTextAreaElement} */ ($(node, '.keys'))
   const view = makeView(svg, { noView: t('no_view') })
   /** @type {Scene | null} */
@@ -366,6 +417,26 @@ function desktopScreen (link, sub, name = '') {
   let rc = null
   /** @param {object} msg */
   const send = (msg) => { if (rc) rc.send(msg).catch((/** @type {unknown} */ e) => { status.textContent = errorText(e) }) }
+
+  // LOS BOTONES DE LA VENTANA (winbar.js): solo si el agente anuncia que esa máquina los atiende.
+  let manages = false
+  /** @type {number | null} la ventana que se mandó mover o cambiar de tamaño: se vuelve a encuadrar */
+  let refit = null
+  /** @param {number} id @param {import('../agent/scene.js').WindowOp} op @param {{ x: number, y: number }} [to] */
+  const order = (id, op, to) => {
+    status.textContent = ''
+    refit = op === 'move' || op === 'maximize' || op === 'restore' ? id : null
+    send({ type: 'window', id, op, ...to })
+  }
+  const winbarEl = /** @type {HTMLElement} */ ($(node, '.winbar'))
+  const winbar = makeWindowBar({ bar: winbarEl, stage: $(node, '.stage'), svg, t, rectOf: (id) => rectOf(id), toScreen: (x, y) => view.toScreen(x, y), order })
+  /** La ventana de los botones: la que se mira; mirando una pantalla o todo, la activa. */
+  const showWinbar = () => {
+    winbarEl.hidden = !manages
+    if (!manages || !scene) return
+    const id = typeof watch === 'number' && !isMonitor(watch) ? watch : null
+    winbar.show(scene.wins.find((w) => (id != null ? w.id === id : w.active && !isMonitor(w.id))) || null)
+  }
 
   /**
    * QUÉ SE MIRA: la ventana activa (por defecto), todo el escritorio, o una ventana elegida.
@@ -402,6 +473,7 @@ function desktopScreen (link, sub, name = '') {
     return watch
   }
   let lastLook = ''
+  let lastKey = ''
   /** @type {number | null | undefined} la ventana que se encuadró la última vez */
   let lastFit
   const follow = () => {
@@ -415,7 +487,11 @@ function desktopScreen (link, sub, name = '') {
     // El encuadre solo al CAMBIAR de ventana: después, el zoom y el desplazamiento son de la
     // persona (si se reencuadrara con cada cambio, pelearía con su dedo).
     const fitId = r ? id : null
-    if (fitId !== lastFit) { lastFit = fitId; requestAnimationFrame(() => fitTo(r)) }
+    // Salvo cuando la movió o la maximizó desde aquí: entonces se la sigue.
+    const moved = id != null && id === refit && key !== lastKey
+    if (moved) refit = null
+    lastKey = key
+    if (fitId !== lastFit || moved) { lastFit = fitId; requestAnimationFrame(() => fitTo(r)) }
     chooseVideo(top)
     // Las imágenes guardadas van por encima de todo: con una ventana a la vista, solo las suyas.
     // Si no, la imagen congelada de otra que está en el mismo sitio la tapaba (pasó con Slack
@@ -430,21 +506,27 @@ function desktopScreen (link, sub, name = '') {
   const videoLayer = makeVideoLayer(view.overlay, (e) => { status.textContent = errorText(e) })
   /** @type {number | null} */
   let videoId = null
+  const zones = /** @type {HTMLElement} */ ($(node, '.zones'))
+  /** @type {number | null} la ventana de esas zonas, y cuál de ellas se está viendo */
+  let zonesOf = null
+  let zone = 0
+  $(zones, 'button').addEventListener('click', () => { zone++; follow() })
   /** @param {number | null} win */
   function chooseVideo (win) {
     let want = null
-    if (win != null && scene && canDecode()) {
+    /** @type {import('../agent/atspi.js').Node[]} */
+    let holes = []
+    if (win != null && scene) {
       const w = scene.nodes.find((n) => n.id === win)
-      if (w?.hole) want = win
-      else {
-        let best = 0
-        for (const n of scene.nodes) {
-          if (!n.hole || view.ownerOf(n.id) !== win) continue
-          const area = n.w * n.h
-          if (area > best && n.w >= 64 && n.h >= 64) { best = area; want = n.id }
-        }
-      }
+      // Primero lo que se sabe que es imagen (1); después, las zonas que la app no publica (2).
+      holes = w?.hole ? [w] : scene.nodes.filter((n) => n.hole && n.w >= 64 && n.h >= 64 && view.ownerOf(n.id) === win)
+        .sort((a, b) => Number(a.hole) - Number(b.hole) || b.w * b.h - a.w * a.h || a.id - b.id)
+      if (win !== zonesOf) { zonesOf = win; zone = 0 }
+      if (canDecode() && holes.length) want = holes[zone % holes.length].id
     }
+    // CON VARIAS ZONAS, SE DICE: la imagen llega de una en una, y las ya vistas se quedan congeladas.
+    zones.hidden = holes.length < 2
+    if (holes.length > 1) $(zones, 'span').textContent = t('zones', holes.length)
     if (want === videoId) return
     videoId = want
     // La imagen que ya llegó de un hueco se queda (congelada) al dejar de mirarlo.
@@ -529,13 +611,17 @@ function desktopScreen (link, sub, name = '') {
   }
   /** @param {'active' | 'all' | number} what */
   const pick = (what) => {
-    watch = what
+    const min = typeof what === 'number' && scene?.wins.find((w) => w.id === what)?.min
+    // Una minimizada no tiene nada que ver todavía: se recupera, y al volver es la activa.
+    if (min) order(what, 'restore')
+    watch = min ? 'active' : what
     follow()
     showWins()
     // Cambiar de ventana o de pantalla lleva el ratón a su centro (dueño, 2026-11-17).
     mouseToCenter()
     // Elegir una ventana es querer trabajar en ella: se trae al frente, con el foco, en la máquina.
     if (typeof watch === 'number' && !isMonitor(watch)) send({ type: 'raise', id: watch })
+    showWinbar()
   }
   // ORDEN FIJO: el agente da las ventanas en orden de apilado (la activa, la última), así que
   // traer una al frente la movía de sitio en la barra. Aquí cada una conserva el suyo desde que
@@ -545,18 +631,18 @@ function desktopScreen (link, sub, name = '') {
   function showWins () {
     if (!scene) return
     const activeId = scene.wins.find((w) => w.active)?.id
-    const alive = scene.wins.filter((w) => w.name && rectOf(w.id))
+    const alive = scene.wins.filter((w) => w.name && (w.min || rectOf(w.id)))
     const ids = new Set(alive.map((w) => w.id))
     taskOrder = taskOrder.filter((id) => ids.has(id))
     for (const w of alive) if (!taskOrder.includes(w.id)) taskOrder.push(w.id)
     const byId = new Map(alive.map((w) => [w.id, w]))
     // Resaltado = lo que se MIRA en la tableta. El punto = la ventana con el foco en la máquina.
-    /** @param {string} label @param {'active' | 'all' | number} what @param {string} [cls] @param {boolean} [app] una ventana (lleva icono) */
-    const btn = (label, what, cls = '', app = false) => {
+    /** @param {string} label @param {'active' | 'all' | number} what @param {string} [cls] @param {boolean} [app] una ventana (lleva icono) @param {string} [full] lo que se lee en voz alta */
+    const btn = (label, what, cls = '', app = false, full = label) => {
       const focus = typeof what === 'number' && what === activeId
       const ic = app && tbMode !== 'label' && typeof what === 'number' ? iconHtml(what, label) : ''
       const tx = !app || tbMode !== 'icon' ? `<span class="tlabel">${esc(label)}</span>` : ''
-      const b = el(`<button class="task${watch === what ? ' on' : ''}${focus ? ' focus' : ''}${cls}" data-testid="task" title="${esc(label)}" aria-label="${esc(label)}">${ic}${tx}</button>`)
+      const b = el(`<button class="task${watch === what ? ' on' : ''}${focus ? ' focus' : ''}${cls}" data-testid="task" title="${esc(full)}" aria-label="${esc(full)}">${ic}${tx}</button>`)
       b.addEventListener('click', () => pick(what))
       return b
     }
@@ -592,7 +678,7 @@ function desktopScreen (link, sub, name = '') {
     for (const id of taskOrder) {
       const w = byId.get(id)
       if (!w || monIds.has(id)) continue
-      items.push(btn(w.name, id, '', true))
+      items.push(btn(w.name, id, w.min ? ' min' : '', true, w.min ? t('win_minimized', w.name) : w.name))
       if (!demo && tbMode !== 'label' && !icons.has(id)) { icons.set(id, null); send({ type: 'icon', id }) }
     }
     taskbar.replaceChildren(...items)
@@ -874,12 +960,18 @@ function desktopScreen (link, sub, name = '') {
   /** @param {Scene} s @param {Set<number> | null} [changed] @param {boolean} [reordered] */
   function paint (s, changed = null, reordered = true) {
     const winsBefore = scene ? JSON.stringify(scene.wins) : ''
+    const wasActive = scene?.wins.find((w) => w.active)?.id
     scene = s
     view.show(s, changed, reordered)
     // Una ventana elegida que se cerró: se vuelve a la activa.
     if (typeof watch === 'number' && !rectOf(watch)) watch = 'active'
+    // Un diálogo que hay que contestar (¿guardar los cambios?) se enseña aunque se mire otra: sin
+    // verlo, la ventana no responde y no se sabe por qué.
+    const front = s.wins.find((w) => w.active)
+    if (front?.modal && front.id !== wasActive && typeof watch === 'number') watch = 'active'
     follow()
     if (JSON.stringify(s.wins) !== winsBefore) showWins()
+    showWinbar()
   }
 
   // ---------- entrada: el puntero y el teclado vuelven al agente ----------
@@ -992,6 +1084,18 @@ function desktopScreen (link, sub, name = '') {
     machineCode = unlockInput.value
     send({ type: 'unlock', code: machineCode })
   })
+  /**
+   * Enseña la versión del agente y el aviso, si no cuadra con esta página (§14).
+   * @param {unknown} v  la declaración que llegó con la escena
+   * @returns {boolean} si se entiende lo que manda
+   */
+  const showAgentVersion = (v) => {
+    const { version, warning, understood } = judgeAgent(v)
+    versions.textContent = `${t('version_page', MINE.version)} · ${version ? t('version_agent', version) : t('version_agent_none')}`
+    versionWarning.textContent = warning ? t(warning, name, version ?? '') : ''
+    versionWarning.hidden = !warning
+    return understood
+  }
   /** @param {number} attempt */
   async function connectOnce (attempt) {
     try {
@@ -1007,7 +1111,14 @@ function desktopScreen (link, sub, name = '') {
           showWins()
           return
         }
-        if (p.type === 'scene') { icons.clear(); gotScene = true; if (sceneWatch) clearTimeout(sceneWatch); status.textContent = ''; paint(p); return }
+        if (p.type === 'scene') {
+          icons.clear(); gotScene = true; if (sceneWatch) clearTimeout(sceneWatch); status.textContent = ''
+          // Otro protocolo: no se pinta ni se le manda nada, porque no se sabe qué significaría.
+          manages = Array.isArray(p.feat) && p.feat.includes('window')
+          if (!showAgentVersion(p.v)) { rc = null; client.close().catch(() => {}); return }
+          paint(p)
+          return
+        }
         if (p.type === 'patch') {
           if (!scene) return
           try {

@@ -166,7 +166,7 @@ if (cmd !== 'supervise') try {
     app: LABEL, waitMs: Infinity, onWaiting: () => console.log(`Dotrino Identity te está preguntando si dejas entrar a ${LABEL}. También: dotrino-identity allow ${LABEL}`)
   })
   // Sin terminal (el servicio) no hay a quién preguntar para enlazar: se para y se dice.
-  if (!process.stdin.isTTY && !linked) throw new Error(`este agente no está enlazado (${dir}). Enlázalo desde una terminal: dotrino-remote-desktop-agent --name <n>`)
+  if (!process.stdin.isTTY && !linked) throw new Error(`this agent is not linked (${dir}). Link it from a terminal: dotrino-remote-desktop-agent --name <n>`)
   // Antes de nada, también de enlazar: dos procesos con el mismo enlace son la misma llave.
   process.on('exit', lockInstance(dir))
   if (!linked) {

@@ -26,6 +26,7 @@ function bytesOf (b64) {
  * El códec WebCodecs de un flujo H.264: `avc1.PPCCLL` con los tres bytes que siguen a la
  * cabecera del SPS (perfil, restricciones, nivel). `null` si el cuadro no trae SPS.
  * @param {Uint8Array} f
+ * @returns {string | null}
  */
 export function codecOf (f) {
   for (let i = 0; i + 7 < f.length; i++) {
@@ -36,16 +37,26 @@ export function codecOf (f) {
   return null
 }
 
-/** ¿Puede este navegador mostrar el vídeo? */
+/** ¿Puede este navegador mostrar el vídeo? @returns {boolean} */
 export const canDecode = () => typeof globalThis.VideoDecoder === 'function'
 
-/** @typedef {{ x: number, y: number, w: number, h: number }} Rect */
+/** @typedef {import('./types').Rect} Rect */
 /** @typedef {{ fo: SVGForeignObjectElement, canvas: HTMLCanvasElement, rect: Rect }} Tile */
+/**
+ * @typedef {object} VideoLayer
+ * @property {(m: { id: number, key: boolean, rect: Rect, data: string }) => void} frame
+ * @property {() => void} stopLive
+ * @property {(rectOf: (id: number) => Rect | null, visible: (id: number) => boolean) => void} sync
+ * @property {() => void} clear
+ * @property {(id: number) => boolean} has
+ * @property {number | null} live  el hueco que recibe vídeo vivo
+ */
 
 /**
  * La capa de vídeo de una vista.
  * @param {SVGGElement} overlay  el grupo del SVG que va encima de la escena
  * @param {(e: Error) => void} onError
+ * @returns {Readonly<VideoLayer>}
  */
 export function makeVideoLayer (overlay, onError) {
   /** @type {Map<number, Tile>} el lienzo de cada hueco que ya recibió imagen */

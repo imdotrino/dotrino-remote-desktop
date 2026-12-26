@@ -25,16 +25,18 @@ const run = (cmd, args) => new Promise((resolve, reject) => {
   execFile(cmd, args, { timeout: 3000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => { if (err) reject(err); else resolve(String(stdout)) })
 })
 
+/** @typedef {{ w: number, h: number, argb: number[] }} Icon */
+
 /**
  * Los iconos que contesta `xprop -notype 32c _NET_WM_ICON`. Vacío si la ventana no tiene.
  * @param {string} out
- * @returns {Array<{ w: number, h: number, argb: number[] }>}
+ * @returns {Icon[]}
  */
 export function parseIcons (out) {
   const eq = out.indexOf('=')
   if (eq < 0) return []
   const v = out.slice(eq + 1).split(',').map((s) => Number(s.trim()))
-  /** @type {Array<{ w: number, h: number, argb: number[] }>} */
+  /** @type {Icon[]} */
   const icons = []
   for (let i = 0; i + 2 <= v.length;) {
     const w = v[i]; const h = v[i + 1]
@@ -47,7 +49,8 @@ export function parseIcons (out) {
 
 /**
  * El tamaño que se usa: el más pequeño que llegue a `size`; si ninguno llega, el más grande.
- * @param {Array<{ w: number, h: number, argb: number[] }>} icons @param {number} [size]
+ * @param {Icon[]} icons @param {number} [size]
+ * @returns {Icon | null}
  */
 export function pickIcon (icons, size = SIZE) {
   if (!icons.length) return null
@@ -58,7 +61,8 @@ export function pickIcon (icons, size = SIZE) {
 /**
  * ARGB → RGBA de `dw`×`dh`, promediando cada caja de píxeles (con el alfa como peso, para que el
  * borde transparente no oscurezca el color). Sin reducir si ya mide eso.
- * @param {{ w: number, h: number, argb: number[] }} icon @param {number} dw @param {number} dh
+ * @param {Icon} icon @param {number} dw @param {number} dh
+ * @returns {Uint8Array}
  */
 export function toRgba ({ w, h, argb }, dw, dh) {
   const out = new Uint8Array(dw * dh * 4)
@@ -125,6 +129,7 @@ export function encodePng (w, h, rgba) {
  * en base64. `null` si la ventana no publica icono (es un estado normal, no un fallo).
  * Guarda lo leído por ventana X11: el icono de una ventana casi nunca cambia.
  * @param {{ session?: string, exec?: typeof run }} [o]
+ * @returns {{ iconOf: (o: { pid: number, title: string, rect?: import('./raise.js').Rect | null }) => Promise<string | null> }}
  */
 export function makeIcons ({ session = process.env.XDG_SESSION_TYPE || '', exec = run } = {}) {
   /** @type {Map<string, string | null>} */

@@ -7,6 +7,7 @@
  */
 import { makeService } from '@dotrino/remote-agent/service'
 
+/** @type {ReturnType<typeof makeService>} */
 export const service = makeService({
   id: 'remote-desktop-agent',
   title: 'Dotrino Remote Desktop agent',

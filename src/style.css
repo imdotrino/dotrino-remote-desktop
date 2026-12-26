@@ -55,6 +55,41 @@ a { color: var(--dt-accent); text-underline-offset: 3px; }
 .n.selected > text { fill: var(--dt-accent-soft-ink); }
 .n.focused > rect { stroke: var(--dt-accent); stroke-width: 2; }
 .n.off > text { opacity: .5; }
+/* La letra y los colores de la app, donde los dice (render.js). */
+.screen text { white-space: pre; }
+.screen .mono text { font-family: monospace; }
+.screen .serif text { font-family: serif; }
+.screen .bold text { font-weight: 700; }
+.screen .own text { fill: currentColor; }
+.n.own.win > rect { fill: var(--own-bg); }
+.n.own.band > rect { fill: color-mix(in srgb, currentColor 7%, transparent); }
+.n.own.btn > rect { fill: color-mix(in srgb, currentColor 9%, transparent); stroke: color-mix(in srgb, currentColor 30%, transparent); }
+.n.own.field > rect { fill: var(--own-bg); }
+.n.own.check .box { fill: var(--own-bg); stroke: currentColor; }
+.n.own.check .mark { fill: currentColor; }
+.n.own.selected > rect { fill: color-mix(in srgb, currentColor 20%, transparent); }
+/* Los botones de ventana que dibuja la app, donde ya están los de arriba. */
+.n.twin { display: none; }
+.scene .n.untitled > text { display: none; }
+/* Los botones de la ventana: siempre del tamaño de un dedo, con cualquier zoom. */
+.winbar { display: flex; align-items: center; gap: 4px; margin: 0 0 6px; padding-left: 12px; border: 1px solid var(--dt-line); border-radius: var(--dt-radius); background: var(--dt-surface); flex-shrink: 0; }
+.winbar[hidden] { display: none; }
+.wtitle { flex: 1; min-width: 0; font-size: 14px; line-height: 1.25; }
+.wtitle > * { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wtitle > small { font-size: 12px; font-weight: 400; color: var(--dt-text-dim); }
+.wtitle > [hidden] { display: none; }
+.wbtn { flex-shrink: 0; width: 46px; height: 46px; padding: 0; display: grid; place-items: center; border: none; border-radius: var(--dt-radius); background: none; color: var(--dt-text); cursor: pointer; touch-action: manipulation; }
+.wbtn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.wbtn:hover:not(:disabled) { background: var(--dt-surface-3); }
+.wbtn:disabled { opacity: .35; cursor: default; }
+.wbtn[aria-pressed=true] { background: var(--dt-accent); color: var(--dt-accent-ink); }
+/* Mover: la capa que recoge el dedo, con su aviso arriba, y el contorno de dónde va a quedar. */
+.movelayer { position: absolute; inset: 0; z-index: 4; padding: 10px 14px; font-size: 14px; line-height: 1.4; text-align: center; color: var(--dt-text); background: linear-gradient(var(--dt-surface), var(--dt-surface)) top / 100% 62px no-repeat; cursor: move; touch-action: none; user-select: none; -webkit-user-select: none; }
+.movelayer[hidden] { display: none; }
+.ghost { fill: var(--dt-accent); fill-opacity: .18; stroke: var(--dt-accent); stroke-width: 3; stroke-dasharray: 10 6; vector-effect: non-scaling-stroke; pointer-events: none; }
+.zones { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 13px; line-height: 1.4; color: var(--dt-text-dim); }
+.zones[hidden] { display: none; }
+.zones .btn { flex-shrink: 0; }
 /* La barra de abajo: gruesa a propósito, para el dedo. */
 .hscroll { -webkit-appearance: none; appearance: none; width: 100%; height: 32px; margin: 8px 0 0; background: var(--dt-surface-2); border: 1px solid var(--dt-line); border-radius: var(--dt-radius-pill); padding: 0 4px; }
 .hscroll[hidden] { display: none; }
@@ -70,6 +105,10 @@ a { color: var(--dt-accent); text-underline-offset: 3px; }
 .cursor { pointer-events: none; }
 
 .dbar-fill { flex: 1; }
+.versions { color: var(--dt-text-dim); font-size: 12px; }
+/* El aviso de que la página y el agente no cuadran (§14). */
+.vwarn { margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--dt-line); border-radius: var(--dt-radius); background: var(--dt-surface-2); line-height: 1.4; }
+.vwarn[hidden] { display: none; }
 /* La barra de tareas: una fila fina abajo que se desliza de lado, sin barra de desplazamiento. */
 .tbwrap { position: relative; display: flex; align-items: center; gap: 6px; padding: 8px 0 calc(4px + env(safe-area-inset-bottom)); }
 .taskbar { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
@@ -105,6 +144,9 @@ a { color: var(--dt-accent); text-underline-offset: 3px; }
 @keyframes vspin { to { transform: rotate(360deg); } }
 /* El punto: la ventana con el foco en la máquina (lo que se mira va resaltado aparte). */
 .task.focus::before { content: ''; flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--dt-ok); }
+
+/* Minimizada: borde a trazos y una raya debajo del nombre, además de decirlo en su etiqueta. */
+.task.min { border-style: dashed; border-color: var(--dt-text-dim); color: var(--dt-text-dim); box-shadow: inset 0 -3px 0 var(--dt-text-dim); }
 
 .unlock { display: flex; gap: 8px; margin: 0 0 8px; }
 .unlock input { flex: 1; min-width: 0; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--dt-border, #8884); background: var(--dt-surface, transparent); color: inherit; font: inherit; }

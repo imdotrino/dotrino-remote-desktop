@@ -24,10 +24,17 @@
  *     { type:'text', text }               escribir un texto
  *     { type:'key', keysym }              una tecla especial, por su keysym de X (Intro, flechas…)
  *     { type:'raise', id }                traer al frente esa ventana (id de su nodo), con el foco
+ *     { type:'window', id, op, x?, y? }   una orden a esa ventana: 'close' (el cierre normal: la app
+ *                                         pregunta por lo que no se guardó), 'minimize', 'maximize',
+ *                                         'restore', 'move' (su esquina a x, y) o 'raise'. Lo que no
+ *                                         permite (`can`, scene.js): `fail` con `not-allowed`
  *     { type:'video', id }                vídeo de ese nodo (un hueco o una ventana sin contenido);
  *                                         `id: null` lo para. Sigue al nodo si se mueve.
  *   agente → cliente:
- *     { type:'scene', seq, screen, wins, nodes } · { type:'patch', seq, base, … } (scene.js)
+ *     { type:'scene', v, feat?, seq, screen, wins, nodes } · { type:'patch', seq, base, … } (scene.js)
+ *                                         `v`: qué agente es (`DECLARATION`, §14); `feat`: lo que se
+ *                                         puede aquí además de lo de siempre. 'window': las órdenes a
+ *                                         las ventanas (X11 con gestor; en Wayland no sale)
  *     { type:'vframe', id, seq, key, rect, q, data }   un cuadro H.264 (Annex B, base64) de ese rectángulo;
  *                                         `q`: 'direct' (calidad completa) o 'relay' (reducido, por el proxio)
  *     { type:'fail', code, message }
@@ -51,12 +58,13 @@
  *   mismo usuario que ya está sentado delante.
  */
 import { createRequire } from 'node:module'
+import { declare } from '@dotrino/compat'
 import { startRemoteAgent } from '@dotrino/remote-agent/agent'
 import { makeGate, makeLock } from '@dotrino/remote-agent/access'
 import { dataDir, loadLink, LABEL } from './link.js'
 import { makeDesktop } from './desktop.js'
 import { MOD_MASK } from './atspi.js'
-import { raiseWindow } from './raise.js'
+import { WINDOW_OPS } from './wm.js'
 import { makeIcons } from './icon.js'
 import { makeVideo, evenRect } from './video.js'
 import { listenLocal } from '@dotrino/remote-agent/local'
@@ -69,6 +77,12 @@ const require = createRequire(import.meta.url)
 const { version: VERSION } = require('./package.json')
 
 export { LABEL, VERSION }
+
+/**
+ * Qué agente es este (§14): va con cada escena, y el cliente juzga si se entienden. `protocol` sube
+ * solo cuando cambia el cable. Un cliente de antes ignora el campo.
+ */
+export const DECLARATION = declare({ product: LABEL, version: VERSION, protocol: 1, speaks: [1] })
 
 /** El nombre del socket local (`<carpeta del enlace>/remote-desktop.sock`): lo busca desktop/. */
 export const LOCAL_SOCKET = 'remote-desktop'
@@ -83,8 +97,11 @@ const BUTTONS = new Set([1, 2, 3])
 /** Lo más largo que se escribe de una vez: pegar un libro no puede colgar el escritorio. */
 const MAX_TYPED = 10_000
 
+/** @typedef {import('./far.js').SessionLike} SessionLike */
 /**
- * @typedef {{ device?: string|null, send: (p: object) => unknown, on: (ev: 'message'|'close', cb: (msg?: unknown) => void) => unknown }} SessionLike
+ * El agente en marcha. `remote` es `null` mientras la parte remota no haya arrancado.
+ * @typedef {{ readonly remote: RemoteAgent | null, readonly machineId: string | null,
+ *   desktop: ReturnType<typeof makeDesktop>, localPath: string, close: () => Promise<void> }} RunningAgent
  */
 
 /** @param {unknown} v @returns {v is number} */
@@ -104,6 +121,7 @@ const icons = makeIcons()
  *   camino que no es la red de Dotrino.
  *   `gate`: la clave de la máquina (`@dotrino/remote-agent/access`), si tiene. Hasta escribirla
  *   no se ve ni se toca nada.
+ * @returns {void}
  */
 export function serveSession (session, desktop, { log = () => {}, route = async () => 'direct', gate = null } = {}) {
   const lock = makeLock({ gate, device: /** @type {{ device?: string }} */ (session).device || null, send: (m) => session.send(m) })
@@ -182,7 +200,7 @@ export function serveSession (session, desktop, { log = () => {}, route = async 
           unwatch?.()
           const w = await desktop.watch((patch) => { session.send({ type: 'patch', ...patch }); if (videoId != null) syncVideo() })
           unwatch = w.unwatch
-          session.send({ type: 'scene', ...w.scene })
+          session.send({ type: 'scene', v: DECLARATION, ...(desktop.manages && { feat: ['window'] }), ...w.scene })
           return
         }
         case 'leave': unwatch?.(); unwatch = null; videoId = null; video.stop(); watchRoute(false); return
@@ -237,10 +255,23 @@ export function serveSession (session, desktop, { log = () => {}, route = async 
           return
         case 'raise': {
           if (!int(id)) return fail('bad-input', 'raise needs a window id')
-          const win = desktop.scene.wins.find((w) => w.id === id)
-          if (!win) return fail('window-not-found', `no window ${id} in the scene`)
-          const node = desktop.scene.nodes.find((n) => n.id === id)
-          await raiseWindow({ pid: await desktop.pidOf(id), title: win.name, rect: node ? { x: node.x, y: node.y, w: node.w, h: node.h } : null })
+          reader()
+          try { await desktop.command(id, 'raise') } catch (e) {
+            // Los clientes de antes de `window` conocen este fallo por otro código.
+            const err = /** @type {{ code?: string, message: string }} */ (e)
+            if (err.code !== 'no-window-manager') throw e
+            fail('no-raise', err.message)
+          }
+          return
+        }
+        case 'window': {
+          const { op } = msg
+          if (!int(id)) return fail('bad-input', 'window needs a window id')
+          if (typeof op !== 'string' || !WINDOW_OPS.has(op)) return fail('bad-input', `op must be one of ${[...WINDOW_OPS].join(', ')}`)
+          const to = num(x) && num(y) ? { x, y } : undefined
+          if (op === 'move' && !to) return fail('bad-input', 'move needs x and y')
+          reader()
+          await desktop.command(id, /** @type {import('./scene.js').WindowOp} */ (op), to)
           return
         }
         case 'icon': {
@@ -284,13 +315,14 @@ export function serveSession (session, desktop, { log = () => {}, route = async 
  * @param {ReturnType<typeof makeDesktop>} desktop
  * @param {Pick<ReturnType<typeof makeFar>, 'list' | 'via'>} far
  * @param {{ log?: (m: string) => void }} [opts]
+ * @returns {void}
  */
 export function serveLocal (session, desktop, far, { log = () => {} } = {}) {
   /** @type {'local' | 'far' | null} */
   let mode = null
-  /** @type {Record<'message' | 'close', ((msg?: any) => void)[]>} */
+  /** @type {Record<'message' | 'close', ((msg?: unknown) => void)[]>} */
   const inner = { message: [], close: [] }
-  /** @param {'message' | 'close'} ev @param {any} [msg] */
+  /** @param {'message' | 'close'} ev @param {unknown} [msg] */
   const emit = (ev, msg) => { for (const cb of inner[ev]) { try { cb(msg) } catch (_) {} } }
   /** La sesión que ven `serveSession` o `far.via`: solo lo que no es de este nivel. */
   /** @type {SessionLike} */
@@ -330,6 +362,7 @@ export function serveLocal (session, desktop, far, { log = () => {} } = {}) {
  * @param {() => void} [opts.onRevoked]
  * @param {(e: Error) => void} [opts.onRemoteError]  la parte remota no arrancó (se reintenta).
  * @param {(r: RemoteAgent) => void} [opts.onRemote]  arrancó.
+ * @returns {Promise<RunningAgent>}
  */
 export async function startAgent (opts = {}) {
   const dir = opts.dir || dataDir()

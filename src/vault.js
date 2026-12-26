@@ -12,6 +12,7 @@ let _id = null
  * La identidad, conectada una vez. En desarrollo (`localhost`) se puede apuntar a un iframe
  * local con `?vault=<url>`; fuera de localhost no, o un enlace podría llevar tu identidad a un
  * iframe ajeno.
+ * @returns {Promise<Identity>}
  */
 export async function identity () {
   if (!_id) {
@@ -22,7 +23,10 @@ export async function identity () {
   return _id
 }
 
-/** El enlace de ESTE aparato: `{ paired:false }` o `{ paired:true, id, cert, iss, proxy, … }`. */
+/**
+ * El enlace de ESTE aparato: `{ paired:false }` o `{ paired:true, id, cert, iss, proxy, … }`.
+ * @returns {ReturnType<typeof linkFromIdentity>}
+ */
 export async function getLink () {
   return linkFromIdentity(await identity())
 }
